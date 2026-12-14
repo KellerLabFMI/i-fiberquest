@@ -1,0 +1,356 @@
+"""Runs the camera: live preview and recordings. Works without the GUI.
+
+Use from a script:
+
+    import time
+    from zapmap.engine.camera import create_camera
+    from zapmap.engine.config import load_config
+    from zapmap.engine.recording import Recorder
+    from zapmap.engine.traces import Roi
+
+    config = load_config()                  # reads config/zapmap.yaml
+    camera = create_camera(config.default_camera)
+    camera.open()
+    camera.set_setting("frame_rate_hz", 50)
+
+    recorder = Recorder(camera, config)
+    rois = [Roi("fiber1", x=300, y=300, radius=40), Roi("fiber2", x=600, y=300, radius=40)]
+
+    name = recorder.start_recording(rois)   # for example "S1-T12"
+    time.sleep(10)
+    recorder.stop()
+    print(name, recorder.status())
+    recorder.close()
+
+A recording makes four files in config.save_folder:
+    <name>.pid          movie
+    <name>.pii          camera settings and number of frames saved
+    <name>_rois.csv     the ROIs used
+    <name>_traces.csv   mean of each ROI for every saved frame
+
+How it works: one thread reads every frame from the camera. During a recording
+it hands each frame to a second thread that writes the files. The display only
+looks at the newest frame and at the trace samples; it can be slow or absent
+without any effect on the files.
+
+start_preview, start_recording, stop and close are meant to be called from one
+thread (the GUI thread or the script). The other methods can be called from
+anywhere.
+"""
+
+import queue
+import shutil
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+
+from zapmap.engine import files
+from zapmap.engine.traces import roi_means
+
+# Refuse to start a recording with less free disk space than this.
+MIN_FREE_DISK_GB = 5.0
+
+# Frames waiting to be written may use at most this much memory. If the disk is
+# so slow that the waiting line gets longer than this, frames are dropped and counted.
+MAX_WAITING_FRAMES_BYTES = 1e9
+
+# Trace samples kept for the display if nobody collects them.
+MAX_TRACE_SAMPLES = 10000
+
+
+def _free_disk_gb(folder):
+    """Free space on the disk that holds this folder (the folder may not exist yet)."""
+    path = Path(folder).absolute()
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    try:
+        return shutil.disk_usage(path).free / 1e9
+    except OSError:
+        return 0.0
+
+
+class Recorder:
+    def __init__(self, camera, config):
+        self.camera = camera
+        self.config = config
+
+        self._lock = threading.Lock()  # protects everything below that two threads use
+        self._stop_event = threading.Event()
+        self._acquisition_thread = None
+        self._writer_thread = None
+        self._write_queue = None
+
+        self._rois = []  # ROIs for the live traces
+        self._rois_version = 0  # goes up when the ROIs change
+        self._trace_samples = deque(maxlen=MAX_TRACE_SAMPLES)  # (frame number, values)
+        self._latest_frame = None
+        self._frame_times = deque(maxlen=50)  # arrival times, for the measured frame rate
+
+        self._running = False
+        self._recording = False
+        self._stack_name = None
+        self._frames_saved = 0
+        self._frames_dropped = 0
+        self._error = None
+
+    # --- ROIs and data for the display -------------------------------------
+
+    def set_rois(self, rois):
+        """Set the ROIs of the live traces. Can be called at any time.
+
+        During a recording this changes only the live traces. The ROIs saved
+        in the files are the ones given to start_recording.
+        """
+        with self._lock:
+            self._rois = list(rois)
+            self._rois_version += 1
+            self._trace_samples.clear()  # old samples have the wrong number of columns
+
+    def latest_frame(self):
+        """Newest frame (uint16 array) or None. Do not change the array."""
+        with self._lock:
+            return self._latest_frame
+
+    def new_trace_samples(self):
+        """Return (frame_numbers, values) with all samples since the last call.
+
+        frame_numbers: int array (n,). values: float array (n, number of ROIs).
+        Frame numbers count from 1 at each start of the camera.
+        """
+        with self._lock:
+            samples = list(self._trace_samples)
+            self._trace_samples.clear()
+            n_rois = len(self._rois)
+        if not samples:
+            return np.zeros(0, dtype=int), np.zeros((0, n_rois))
+        frame_numbers = np.array([number for number, _values in samples], dtype=int)
+        values = np.array([values for _number, values in samples], dtype=float)
+        return frame_numbers, values.reshape(len(samples), n_rois)
+
+    def status(self):
+        with self._lock:
+            times = list(self._frame_times)
+            status = {
+                "running": self._running,
+                "recording": self._recording,
+                "stack_name": self._stack_name,
+                "frames_saved": self._frames_saved,
+                "frames_dropped": self._frames_dropped,
+                "error": self._error,
+            }
+        if status["running"] and len(times) >= 2 and times[-1] > times[0]:
+            status["frame_rate_hz"] = (len(times) - 1) / (times[-1] - times[0])
+        else:
+            status["frame_rate_hz"] = 0.0
+        status["disk_free_gb"] = _free_disk_gb(self.config.save_folder)
+        return status
+
+    # --- start and stop ------------------------------------------------------
+
+    def start_preview(self):
+        """Show live frames without saving. Always uses the camera's internal clock."""
+        if self._recording:
+            raise RuntimeError("A recording is running. Stop it before starting the preview.")
+        if self._acquisition_thread is not None and self._acquisition_thread.is_alive():
+            return  # preview is already running
+        self.stop()  # tidy up if the acquisition ended by itself after an error
+        self._start_acquisition("internal")
+
+    def start_recording(self, rois, trigger_mode="internal"):
+        """Start saving a new recording. Returns the stack name, for example "S1-T12".
+
+        trigger_mode: "internal" (camera clock) or "external" (NI board, not built yet).
+        The save folder and stackID file are read from the config now, so a
+        changed config is used without restarting.
+        """
+        if self._recording:
+            raise RuntimeError("A recording is already running.")
+        rois = list(rois)
+        save_folder = Path(self.config.save_folder)
+
+        try:
+            save_folder.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise RuntimeError(f"Cannot reach the save folder {save_folder}. ({error})") from error
+        free_gb = _free_disk_gb(save_folder)
+        if free_gb < MIN_FREE_DISK_GB:
+            raise RuntimeError(
+                f"Not enough free disk space in {save_folder}: {free_gb:.1f} GB free, "
+                f"at least {MIN_FREE_DISK_GB:.0f} GB needed. Not recording."
+            )
+
+        self.stop()  # stops the preview if it is running
+
+        stack_id = files.next_stack_id(self.config.stack_id_file)
+        name = files.stack_name(self.config.file_prefix, stack_id)
+        pid_path = save_folder / f"{name}.pid"
+        pii_path = save_folder / f"{name}.pii"
+        for path in (pid_path, pii_path):
+            if path.exists():
+                raise RuntimeError(f"{path} already exists. Not recording, so nothing is overwritten.")
+
+        # Open all files first; the camera starts only if that worked.
+        files.save_rois(save_folder / f"{name}_rois.csv", rois)
+        files.write_pii(pii_path, self.camera.list_settings(), 0, self.camera.model, trigger_mode)
+        pid_writer = files.PidWriter(pid_path)
+        trace_writer = files.TraceWriter(
+            save_folder / f"{name}_traces.csv", [roi.name for roi in rois]
+        )
+
+        with self._lock:
+            self._rois = rois
+            self._rois_version += 1
+            self._stack_name = name
+
+        self._write_queue = queue.Queue()
+        self._writer_thread = threading.Thread(
+            target=self._writer_loop,
+            args=(pid_writer, trace_writer, pii_path, rois, trigger_mode),
+            name="zapmap-writer",
+        )
+        self._recording = True
+        self._writer_thread.start()
+        try:
+            self._start_acquisition(trigger_mode)
+        except Exception:
+            self.stop()  # closes the (empty) files
+            raise
+        return name
+
+    def _start_acquisition(self, trigger_mode):
+        if not self.camera.is_open:
+            self.camera.open()
+        with self._lock:
+            self._trace_samples.clear()
+            self._frame_times.clear()
+            self._latest_frame = None
+            self._frames_saved = 0
+            self._frames_dropped = 0
+            self._error = None
+            if not self._recording:
+                self._stack_name = None
+        self.camera.start(trigger_mode)
+        self._stop_event.clear()
+        self._running = True
+        self._acquisition_thread = threading.Thread(
+            target=self._acquisition_loop, name="zapmap-acquisition"
+        )
+        self._acquisition_thread.start()
+
+    def stop(self):
+        """Stop preview or recording and close the files. Safe to call twice."""
+        self._stop_event.set()
+        if self._acquisition_thread is not None:
+            self._acquisition_thread.join()
+            self._acquisition_thread = None
+        if self._writer_thread is not None:
+            # Normally the acquisition thread has already told the writer to finish.
+            # This covers the case where the acquisition never started.
+            self._write_queue.put(None)
+            self._writer_thread.join()
+            self._writer_thread = None
+        try:
+            self.camera.stop()
+        except Exception as error:
+            self._set_error(f"Camera stop failed: {error}")
+        self._running = False
+        self._recording = False
+
+    def close(self):
+        """Stop everything and close the camera."""
+        self.stop()
+        if self.camera.is_open:
+            self.camera.close()
+
+    # --- threads ---------------------------------------------------------------
+
+    def _set_error(self, message):
+        with self._lock:
+            if self._error is None:  # keep the first error; it is usually the cause
+                self._error = message
+
+    def _acquisition_loop(self):
+        """Read every frame from the camera until stop() is called."""
+        frame_number = 0
+        max_waiting_frames = None
+        try:
+            while not self._stop_event.is_set():
+                frame = self.camera.get_frame()
+                if frame is None:
+                    continue
+                frame_number += 1
+
+                # 1. Saving comes first and does not wait for anything else.
+                if self._recording:
+                    if max_waiting_frames is None:
+                        max_waiting_frames = max(10, int(MAX_WAITING_FRAMES_BYTES / frame.nbytes))
+                    if self._write_queue.qsize() < max_waiting_frames and self._error is None:
+                        self._write_queue.put((frame_number, frame))
+                    else:
+                        # The frame truly cannot be saved: the disk is too slow or writing failed.
+                        with self._lock:
+                            self._frames_dropped += 1
+
+                # 2. Data for the display.
+                with self._lock:
+                    rois = self._rois
+                    rois_version = self._rois_version
+                means = roi_means(frame, rois)
+                with self._lock:
+                    self._latest_frame = frame
+                    self._frame_times.append(time.perf_counter())
+                    if rois_version == self._rois_version:  # ROIs did not change meanwhile
+                        self._trace_samples.append((frame_number, means))
+        except Exception as error:
+            self._set_error(f"Acquisition stopped: {error}")
+        finally:
+            if self._recording:
+                self._write_queue.put(None)  # tells the writer to finish and close the files
+            with self._lock:
+                self._running = False
+
+    def _writer_loop(self, pid_writer, trace_writer, pii_path, rois, trigger_mode):
+        """Write every frame from the queue to the files, then close them."""
+        failed = False
+        try:
+            while True:
+                item = self._write_queue.get()
+                if item is None:
+                    break
+                if failed:
+                    # After an error only empty the queue; these frames are lost.
+                    with self._lock:
+                        self._frames_dropped += 1
+                    continue
+                try:
+                    _frame_number, frame = item
+                    pid_writer.write(frame)
+                    # The frame column is the position in the .pid file, counted from 1.
+                    trace_writer.write(pid_writer.n_frames, roi_means(frame, rois))
+                    with self._lock:
+                        self._frames_saved = pid_writer.n_frames
+                except Exception as error:
+                    failed = True
+                    self._set_error(f"Writing stopped: {error}")
+        finally:
+            for close in (pid_writer.close, trace_writer.close):
+                try:
+                    close()
+                except Exception as error:
+                    self._set_error(f"Closing a file failed: {error}")
+            try:
+                # Write the .pii again, now with the final number of frames.
+                files.write_pii(
+                    pii_path,
+                    self.camera.list_settings(),
+                    pid_writer.n_frames,
+                    self.camera.model,
+                    trigger_mode,
+                )
+            except Exception as error:
+                self._set_error(f"Writing the .pii file failed: {error}")
+            # The recording is over, also if it ended by an error and not by stop().
+            self._recording = False

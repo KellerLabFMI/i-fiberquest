@@ -1,0 +1,12 @@
+# zapmap settings. Plain text; edit by hand or from the app.
+# Relative paths are taken from the repository root.
+#
+# save_folder:    where recordings are written
+# stack_id_file:  text file holding the last used stackID (one number)
+# default_camera: simulated or prime95b
+# file_prefix:    file names are <file_prefix><stackID>, for example S1-T123
+
+save_folder: data
+stack_id_file: data/stackid.txt
+default_camera: simulated
+file_prefix: S1-T

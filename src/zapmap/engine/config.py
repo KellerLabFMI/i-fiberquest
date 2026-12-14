@@ -1,0 +1,75 @@
+"""Program settings, read from and written to a YAML text file.
+
+The default file is config/zapmap.yaml in the repository root.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+# .../zapmap/src/zapmap/engine/config.py -> .../zapmap
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / "zapmap.yaml"
+
+_FILE_HEADER = """\
+# zapmap settings. Plain text; edit by hand or from the app.
+# Relative paths are taken from the repository root.
+#
+# save_folder:    where recordings are written
+# stack_id_file:  text file holding the last used stackID (one number)
+# default_camera: simulated or prime95b
+# file_prefix:    file names are <file_prefix><stackID>, for example S1-T123
+"""
+
+
+@dataclass
+class Config:
+    save_folder: str
+    stack_id_file: str
+    default_camera: str = "simulated"
+    file_prefix: str = "S1-T"
+
+
+def _absolute(path_text):
+    """Turn a path from the file into an absolute path (relative to the repo root)."""
+    path = Path(str(path_text)).expanduser()
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    return str(path)
+
+
+def load_config(path=None):
+    """Read the configuration file. A missing file gives the default values."""
+    path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
+
+    values = {}
+    if path.exists():
+        with open(path, "r", encoding="utf-8") as f:
+            values = yaml.safe_load(f) or {}
+        if not isinstance(values, dict):
+            raise ValueError(f"Configuration file {path} must contain 'name: value' lines.")
+
+    return Config(
+        save_folder=_absolute(values.get("save_folder", "data")),
+        stack_id_file=_absolute(values.get("stack_id_file", "data/stackid.txt")),
+        default_camera=str(values.get("default_camera", "simulated")),
+        file_prefix=str(values.get("file_prefix", "S1-T")),
+    )
+
+
+def save_config(config, path=None):
+    """Write the configuration to the file that load_config reads."""
+    path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    values = {
+        "save_folder": str(config.save_folder),
+        "stack_id_file": str(config.stack_id_file),
+        "default_camera": str(config.default_camera),
+        "file_prefix": str(config.file_prefix),
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(_FILE_HEADER)
+        f.write("\n")
+        yaml.safe_dump(values, f, sort_keys=False, allow_unicode=True)

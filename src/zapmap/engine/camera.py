@@ -1,0 +1,483 @@
+"""Cameras: one common interface, a simulated camera and the Photometrics Prime 95B.
+
+Every camera reports its settings as a list of Setting objects. The GUI builds
+its settings form from that list, so a new camera needs no GUI change.
+
+There are two ways to time the frames (trigger modes):
+- "internal": the camera runs on its own clock. Used for the live view.
+- "external": every frame is started by a trigger from the NI board. Used for
+  experiments. The board part is not built yet.
+The trigger mode is chosen in start(); it is not one of the settings.
+"""
+
+import copy
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+CAMERA_NAMES = ["simulated", "prime95b"]
+TRIGGER_MODES = ["internal", "external"]
+
+# get_frame() waits at most this long for a new frame before it returns None.
+FRAME_TIMEOUT_S = 0.1
+
+
+@dataclass
+class Setting:
+    """One camera setting, with what a form needs to show and check it."""
+
+    name: str
+    label: str
+    type: str  # "int", "float", "choice" or "bool"
+    value: object
+    minimum: object = None
+    maximum: object = None
+    choices: list = None  # allowed values, for type "choice"
+    unit: str = ""
+    read_only: bool = False
+
+
+class Camera:
+    """Common interface of all cameras.
+
+    Settings are kept in this object and sent to the camera when start() is
+    called. They can only be changed while the camera is not acquiring.
+    """
+
+    model = "camera"
+    max_value = 65535  # largest pixel value (saturation level)
+
+    def __init__(self):
+        self.is_open = False
+        self.is_acquiring = False
+        self._settings = {}  # name -> Setting, in the order shown to the user
+
+    # --- settings -----------------------------------------------------------
+
+    def _add_setting(self, setting):
+        self._settings[setting.name] = setting
+
+    def list_settings(self):
+        """Return all settings with their current values (copies)."""
+        return [copy.copy(setting) for setting in self._settings.values()]
+
+    def get_setting(self, name):
+        if name not in self._settings:
+            raise ValueError(f"Unknown camera setting '{name}'.")
+        return self._settings[name].value
+
+    def set_setting(self, name, value):
+        """Change one setting. Raises ValueError if the value is not allowed."""
+        if name not in self._settings:
+            raise ValueError(f"Unknown camera setting '{name}'.")
+        if self.is_acquiring:
+            raise ValueError("Stop the camera before changing settings.")
+        setting = self._settings[name]
+        if setting.read_only:
+            raise ValueError(f"'{setting.label}' cannot be changed.")
+
+        if setting.type == "bool":
+            value = bool(value)
+        elif setting.type == "choice":
+            if value not in setting.choices:
+                raise ValueError(
+                    f"'{setting.label}' must be one of {setting.choices}, not {value!r}."
+                )
+        else:
+            try:
+                value = int(value) if setting.type == "int" else float(value)
+            except (TypeError, ValueError):
+                raise ValueError(f"'{setting.label}' must be a number, not {value!r}.") from None
+            if setting.minimum is not None and value < setting.minimum:
+                raise ValueError(
+                    f"'{setting.label}' must be at least {setting.minimum} {setting.unit}".strip()
+                    + f" (got {value})."
+                )
+            if setting.maximum is not None and value > setting.maximum:
+                raise ValueError(
+                    f"'{setting.label}' must be at most {setting.maximum} {setting.unit}".strip()
+                    + f" (got {value})."
+                )
+        setting.value = value
+
+    def _check_roi_fits(self, sensor_width, sensor_height):
+        """Raise ValueError if the camera ROI does not fit on the sensor."""
+        if self.get_setting("roi_x") + self.get_setting("roi_width") > sensor_width:
+            raise ValueError(
+                f"Camera ROI does not fit: ROI x + ROI width is larger than {sensor_width}."
+            )
+        if self.get_setting("roi_y") + self.get_setting("roi_height") > sensor_height:
+            raise ValueError(
+                f"Camera ROI does not fit: ROI y + ROI height is larger than {sensor_height}."
+            )
+        binning = self.get_setting("binning")
+        if self.get_setting("roi_width") < binning or self.get_setting("roi_height") < binning:
+            raise ValueError("Camera ROI is smaller than one binned pixel.")
+
+    # --- to be written by each camera --------------------------------------
+
+    def open(self):
+        raise NotImplementedError
+
+    def close(self):
+        raise NotImplementedError
+
+    def start(self, trigger_mode="internal"):
+        raise NotImplementedError
+
+    def stop(self):
+        raise NotImplementedError
+
+    def get_frame(self):
+        """Return the next frame as a uint16 array (height, width).
+
+        Returns None if no new frame arrives within about 0.1 s.
+        Frames come in order; the camera object never skips one by itself.
+        """
+        raise NotImplementedError
+
+
+def _check_trigger_mode(trigger_mode):
+    if trigger_mode not in TRIGGER_MODES:
+        raise ValueError(f"Trigger mode must be one of {TRIGGER_MODES}, not {trigger_mode!r}.")
+
+
+class SimulatedCamera(Camera):
+    """Fake fiber bundle: bright discs on a dark noisy background.
+
+    Each disc has its own slow signal (two sines plus noise) and now and then a
+    transient that decays over about a second. Frames are paced with the
+    computer clock at the chosen frame rate.
+    """
+
+    model = "Simulated camera"
+    max_value = 65535
+
+    SENSOR_WIDTH = 1200
+    SENSOR_HEIGHT = 1200
+    N_FIBERS = 9
+    FIBER_RADIUS = 45  # sensor pixels
+    BACKGROUND_LEVEL = 100
+    NOISE_SD = 5
+    N_NOISE_IMAGES = 8
+
+    def __init__(self):
+        super().__init__()
+        self._add_setting(Setting("exposure_ms", "Exposure", "float", 10.0, 0.1, 10000.0, unit="ms"))
+        self._add_setting(Setting("frame_rate_hz", "Frame rate", "float", 50.0, 0.1, 200.0, unit="Hz"))
+        self._add_setting(Setting("binning", "Binning", "choice", 1, choices=[1, 2, 4]))
+        self._add_setting(Setting("roi_x", "ROI x", "int", 0, 0, self.SENSOR_WIDTH - 1, unit="px"))
+        self._add_setting(Setting("roi_y", "ROI y", "int", 0, 0, self.SENSOR_HEIGHT - 1, unit="px"))
+        self._add_setting(
+            Setting("roi_width", "ROI width", "int", self.SENSOR_WIDTH, 1, self.SENSOR_WIDTH, unit="px")
+        )
+        self._add_setting(
+            Setting("roi_height", "ROI height", "int", self.SENSOR_HEIGHT, 1, self.SENSOR_HEIGHT, unit="px")
+        )
+        self._add_setting(Setting("bit_depth", "Bit depth", "int", 16, unit="bit", read_only=True))
+
+        self._rng = np.random.default_rng()
+        self._make_fibers()
+
+    def _make_fibers(self):
+        """Choose where the fibers are and how each one behaves (done once)."""
+        # Fibers on a 3 x 3 grid, each moved a little so it does not look too regular.
+        self._fiber_centres = []
+        for i in range(self.N_FIBERS):
+            x = 300 + 300 * (i % 3) + self._rng.uniform(-30, 30)
+            y = 300 + 300 * (i // 3) + self._rng.uniform(-30, 30)
+            self._fiber_centres.append((x, y))
+        self._fiber_brightness = self._rng.uniform(800, 2500, self.N_FIBERS)
+        self._sine_hz = self._rng.uniform(0.05, 0.5, (2, self.N_FIBERS))
+        self._sine_phase = self._rng.uniform(0, 2 * np.pi, (2, self.N_FIBERS))
+        self._transient = np.zeros(self.N_FIBERS)
+
+    # --- open / close --------------------------------------------------------
+
+    def open(self):
+        self.is_open = True
+
+    def close(self):
+        self.stop()
+        self.is_open = False
+
+    # --- acquisition ---------------------------------------------------------
+
+    def start(self, trigger_mode="internal"):
+        _check_trigger_mode(trigger_mode)
+        if trigger_mode == "external":
+            raise RuntimeError("External trigger needs the NI board, which is not available yet.")
+        if not self.is_open:
+            raise RuntimeError("Open the camera before starting it.")
+        if self.is_acquiring:
+            return
+
+        self._check_roi_fits(self.SENSOR_WIDTH, self.SENSOR_HEIGHT)
+        self._frame_period_s = 1.0 / self.get_setting("frame_rate_hz")
+        if self.get_setting("exposure_ms") / 1000.0 > self._frame_period_s:
+            raise ValueError(
+                f"Exposure ({self.get_setting('exposure_ms')} ms) is longer than one frame "
+                f"period ({self._frame_period_s * 1000:.2f} ms). "
+                "Lower the exposure or the frame rate."
+            )
+
+        self._prepare_images()
+        self._frame_index = 0
+        self._next_frame_time = time.perf_counter() + self._frame_period_s
+        self.is_acquiring = True
+
+    def stop(self):
+        self.is_acquiring = False
+
+    def _bin(self, image):
+        """Average blocks of binning x binning pixels."""
+        binning = self.get_setting("binning")
+        if binning == 1:
+            return image
+        height = (image.shape[0] // binning) * binning
+        width = (image.shape[1] // binning) * binning
+        blocks = image[:height, :width].reshape(height // binning, binning, width // binning, binning)
+        return blocks.mean(axis=(1, 3))
+
+    def _prepare_images(self):
+        """Build everything that does not change from frame to frame.
+
+        Doing this once at start keeps get_frame() fast enough for 50 Hz at
+        full size: per frame it only scales and adds a few small images.
+        """
+        x0 = self.get_setting("roi_x")
+        y0 = self.get_setting("roi_y")
+        width = self.get_setting("roi_width")
+        height = self.get_setting("roi_height")
+        binning = self.get_setting("binning")
+        self._frame_height = height // binning
+        self._frame_width = width // binning
+
+        # One small image per fiber: 1 inside the disc, 0 outside (soft at the edge
+        # after binning). Stored with its place in the output frame.
+        self._fiber_images = []
+        rows = np.arange(self.SENSOR_HEIGHT, dtype=np.float32).reshape(-1, 1)
+        cols = np.arange(self.SENSOR_WIDTH, dtype=np.float32).reshape(1, -1)
+        for x, y in self._fiber_centres:
+            disc = ((cols - x) ** 2 + (rows - y) ** 2 <= self.FIBER_RADIUS**2).astype(np.float32)
+            disc = self._bin(disc[y0 : y0 + height, x0 : x0 + width])
+            used_rows = np.flatnonzero(disc.any(axis=1))
+            used_cols = np.flatnonzero(disc.any(axis=0))
+            if used_rows.size == 0:
+                self._fiber_images.append(None)  # this fiber is outside the camera ROI
+                continue
+            row_slice = slice(used_rows[0], used_rows[-1] + 1)
+            col_slice = slice(used_cols[0], used_cols[-1] + 1)
+            self._fiber_images.append((row_slice, col_slice, disc[row_slice, col_slice].copy()))
+
+        # Background noise: a few ready-made noise images, used in random order.
+        # Making new random numbers for every pixel of every frame would be too slow.
+        noise = self._rng.normal(
+            self.BACKGROUND_LEVEL,
+            self.NOISE_SD / binning,
+            (self.N_NOISE_IMAGES, self._frame_height, self._frame_width),
+        )
+        self._noise_images = noise.astype(np.float32)
+
+    def _fiber_signals(self, t):
+        """Brightness of every fiber at time t (seconds since start)."""
+        sines = 0.1 * np.sin(2 * np.pi * self._sine_hz * t + self._sine_phase).sum(axis=0)
+        noise = self._rng.normal(0, 0.01, self.N_FIBERS)
+
+        # Transients: each fiber has a small chance per frame to jump up; then it decays.
+        self._transient *= np.exp(-self._frame_period_s / 1.0)
+        starts = self._rng.random(self.N_FIBERS) < 0.2 * self._frame_period_s
+        self._transient[starts] += 0.5
+
+        return self._fiber_brightness * (1.0 + sines + noise + self._transient)
+
+    def get_frame(self):
+        if not self.is_acquiring:
+            return None
+
+        # Wait for the time of the next frame, but not longer than the timeout.
+        wait = self._next_frame_time - time.perf_counter()
+        if wait > FRAME_TIMEOUT_S:
+            time.sleep(FRAME_TIMEOUT_S)
+            return None
+        if wait > 0:
+            time.sleep(wait)
+
+        # If the reader was slow, the next frame simply comes late; none is skipped.
+        self._next_frame_time = max(
+            self._next_frame_time + self._frame_period_s, time.perf_counter()
+        )
+
+        signals = self._fiber_signals(self._frame_index * self._frame_period_s)
+        frame = self._noise_images[self._rng.integers(self.N_NOISE_IMAGES)].copy()
+        for fiber_image, signal in zip(self._fiber_images, signals):
+            if fiber_image is None:
+                continue
+            row_slice, col_slice, disc = fiber_image
+            frame[row_slice, col_slice] += signal * disc
+
+        self._frame_index += 1
+        return np.clip(frame, 0, self.max_value).astype(np.uint16)
+
+
+class Prime95B(Camera):
+    """Photometrics Prime 95B through PyVCAM (package `pyvcam` 2.x from PyPI).
+
+    NOT TESTED ON HARDWARE: this was written from the PyVCAM documentation and
+    source on a computer without the camera. Check it on the rig before use.
+
+    Internal trigger: the camera runs freely; one frame takes exposure plus
+    readout, so the frame rate follows from the exposure and the camera ROI.
+    "Frame rate" is therefore shown read-only (the value the camera measured).
+    External trigger: one frame per rising edge on the trigger input.
+    """
+
+    model = "Photometrics Prime 95B"
+    max_value = 65535
+
+    SENSOR_WIDTH = 1200
+    SENSOR_HEIGHT = 1200
+
+    def __init__(self):
+        super().__init__()
+        self._cam = None
+        self._pvc = None
+        self._add_setting(Setting("exposure_ms", "Exposure", "float", 10.0, 0.01, 10000.0, unit="ms"))
+        self._add_setting(
+            Setting("frame_rate_hz", "Frame rate (measured)", "float", 0.0, unit="Hz", read_only=True)
+        )
+        self._add_setting(Setting("binning", "Binning", "choice", 1, choices=[1, 2, 4]))
+        self._add_setting(Setting("roi_x", "ROI x", "int", 0, 0, self.SENSOR_WIDTH - 1, unit="px"))
+        self._add_setting(Setting("roi_y", "ROI y", "int", 0, 0, self.SENSOR_HEIGHT - 1, unit="px"))
+        self._add_setting(
+            Setting("roi_width", "ROI width", "int", self.SENSOR_WIDTH, 1, self.SENSOR_WIDTH, unit="px")
+        )
+        self._add_setting(
+            Setting("roi_height", "ROI height", "int", self.SENSOR_HEIGHT, 1, self.SENSOR_HEIGHT, unit="px")
+        )
+        # Port, speed and gain are index numbers in the camera's own tables.
+        # Together they select the bit depth mode (12 or 16 bit on the Prime 95B).
+        self._add_setting(Setting("readout_port", "Readout port", "int", 0, 0, 10))
+        self._add_setting(Setting("speed", "Speed index", "int", 0, 0, 10))
+        self._add_setting(Setting("gain", "Gain index", "int", 1, 1, 10))
+        self._add_setting(Setting("bit_depth", "Bit depth", "int", 16, unit="bit", read_only=True))
+
+    def open(self):
+        if self.is_open:
+            return
+        # Imported here so this module also loads on computers without PyVCAM.
+        try:
+            from pyvcam import constants, pvc
+            from pyvcam.camera import Camera as PyvcamCamera
+        except Exception as error:
+            raise RuntimeError(
+                "PyVCAM / PVCAM runtime not found. Install the Photometrics PVCAM runtime "
+                f"and run 'uv sync --extra hardware'. ({error})"
+            ) from error
+
+        self._pvc = pvc
+        self._constants = constants
+        try:
+            pvc.init_pvcam()
+            self._cam = next(PyvcamCamera.detect_camera())
+            self._cam.open()
+        except StopIteration:
+            pvc.uninit_pvcam()
+            raise RuntimeError("No Photometrics camera found. Is it switched on and connected?") from None
+        except Exception as error:
+            pvc.uninit_pvcam()
+            raise RuntimeError(f"Could not open the Photometrics camera: {error}") from error
+
+        self.SENSOR_WIDTH, self.SENSOR_HEIGHT = self._cam.sensor_size
+        self._settings["bit_depth"].value = int(self._cam.bit_depth)
+        self.max_value = 2 ** int(self._cam.bit_depth) - 1
+        self.is_open = True
+
+    def close(self):
+        if not self.is_open:
+            return
+        self.stop()
+        self._cam.close()
+        self._pvc.uninit_pvcam()
+        self._cam = None
+        self.is_open = False
+
+    def _exposure_mode(self, trigger_mode):
+        """Find the camera's exposure mode for our trigger mode.
+
+        cam.exp_modes is a dictionary {mode name: number} reported by the camera.
+        On sCMOS cameras the names are like "Internal Trigger" and "Edge Trigger".
+        """
+        wanted_word = "internal" if trigger_mode == "internal" else "edge"
+        for mode_name, mode_value in self._cam.exp_modes.items():
+            if wanted_word in mode_name.lower():
+                return mode_value
+        if trigger_mode == "internal":
+            return self._constants.EXT_TRIG_INTERNAL
+        return self._constants.EXT_TRIG_EDGE_RISING
+
+    def start(self, trigger_mode="internal"):
+        _check_trigger_mode(trigger_mode)
+        if not self.is_open:
+            raise RuntimeError("Open the camera before starting it.")
+        if self.is_acquiring:
+            return
+        self._check_roi_fits(self.SENSOR_WIDTH, self.SENSOR_HEIGHT)
+        cam = self._cam
+
+        # The PyVCAM documentation asks for this order: port, then speed, then gain.
+        cam.readout_port = self.get_setting("readout_port")
+        cam.speed = self.get_setting("speed")
+        cam.gain = self.get_setting("gain")
+        self._settings["bit_depth"].value = int(cam.bit_depth)
+        self.max_value = 2 ** int(cam.bit_depth) - 1
+
+        # ROI position and size are in sensor pixels; binning is applied on top.
+        cam.set_roi(
+            self.get_setting("roi_x"),
+            self.get_setting("roi_y"),
+            self.get_setting("roi_width"),
+            self.get_setting("roi_height"),
+        )
+        cam.binning = self.get_setting("binning")
+
+        cam.exp_mode = self._exposure_mode(trigger_mode)
+        # Exposure in microseconds, so values below 1 ms are possible.
+        cam.exp_res = self._constants.EXP_RES_ONE_MICROSEC
+        exposure_us = int(round(self.get_setting("exposure_ms") * 1000))
+
+        # A large buffer in the driver gives the reading thread time to catch up.
+        cam.start_live(exp_time=exposure_us, buffer_frame_count=64)
+        self.is_acquiring = True
+
+    def stop(self):
+        if self.is_acquiring:
+            self._cam.finish()
+            self.is_acquiring = False
+
+    def get_frame(self):
+        if not self.is_acquiring:
+            return None
+        try:
+            # Oldest frame first, so frames come in order and none is skipped here.
+            frame, frames_per_second, _frame_count = self._cam.poll_frame(
+                timeout_ms=int(FRAME_TIMEOUT_S * 1000), oldestFrame=True, copyData=True
+            )
+        except RuntimeError as error:
+            # PyVCAM reports "no frame in time" as a RuntimeError with this text.
+            if "timeout" in str(error).lower():
+                return None
+            raise
+        self._settings["frame_rate_hz"].value = float(frames_per_second)
+        # pixel_data has shape (height, width).
+        return np.asarray(frame["pixel_data"], dtype=np.uint16)
+
+
+def create_camera(name):
+    """Make a camera object by name: "simulated" or "prime95b"."""
+    if name == "simulated":
+        return SimulatedCamera()
+    if name == "prime95b":
+        return Prime95B()
+    raise ValueError(f"Unknown camera '{name}'. Choose one of {CAMERA_NAMES}.")

@@ -125,6 +125,21 @@ The engine must be usable from a script without the GUI.
 - Simulated devices allow development and testing away from the setup.
 - All settings live in text configuration files.
 
+### 5.3 Minimal version (December 2026)
+
+First working version: camera, live view, ROIs, live traces and saving. No NI board, galvos or laser yet.
+
+| Topic | Choice | Status |
+|---|---|---|
+| Acquisition modes | Two separate modes. "internal": the camera runs on its own clock (live view). "external": each frame is started by a trigger from the NI board (experiments). The mode is given when the camera starts; it is not a camera setting. All other camera settings are shared by both modes. The mode is written to the `.pii`. | Decided |
+| External mode | The NI board part is not built yet. The simulated camera refuses "external"; the Prime 95B code maps it to the edge trigger mode but is untested. | Not built yet |
+| Timing in this version | Live view and recordings both use the camera's internal clock, so there is no shared clock with aux signals yet. | Proposed |
+| ROI file | `<name>_rois.csv`, text, header `name,x,y,radius,is_background`. ROIs are circles in pixels of the saved frame. The same format is used for saved ROI sets. | Proposed |
+| Trace file | `<name>_traces.csv`, text, header `frame` then the ROI names, one line per saved frame, written during the recording. `frame` counts from 1 (frame 1 is the first frame in the `.pid`). Values are raw ROI means, no background subtraction. | Proposed |
+| Configuration file | `config/zapmap.yaml` in the repository: save folder, stackID file, default camera, file prefix. Can be edited from the app; a change is used at the next recording. | Proposed |
+| StackID | Local counter file (default `data/stackid.txt`) until the shared path is known. Its location is set in the configuration file. No file lock yet. | Proposed |
+| Disk space check | A recording is refused with less than 5 GB free (the planned length is not known in this version). | Proposed |
+
 ## 6. Output files
 
 All files of one recording share one name and differ only in the extension, following the lab convention: `S1-T<stackID>.<ext>`.

@@ -18,6 +18,9 @@ hardware = [
     "pyvcam",
 ]
 
+[project.scripts]
+zapmap = "zapmap.gui.app:main"
+
 [dependency-groups]
 dev = [
     "pytest",
