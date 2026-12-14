@@ -2,12 +2,12 @@
 
 import sys
 
-import pyqtgraph as pg
 from PyQt6 import QtWidgets
 
 from zapmap.engine.camera import create_camera
 from zapmap.engine.config import load_config
 from zapmap.gui.main_window import MainWindow
+from zapmap.gui.theme import apply_theme
 
 
 def open_default_camera(config):
@@ -27,10 +27,8 @@ def open_default_camera(config):
 
 
 def main():
-    # Images are (height, width): the first index is the row.
-    pg.setConfigOptions(imageAxisOrder="row-major")
-
     app = QtWidgets.QApplication(sys.argv)
+    apply_theme(app)  # before any window or plot is made
     config = load_config()
     camera, camera_name = open_default_camera(config)
     window = MainWindow(config, camera, camera_name)

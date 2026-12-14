@@ -251,6 +251,16 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 - Stimulus-triggered average with shading, updated after each trial
 - Toggle to also show the single trials
 
+### 8.6 Window layout (Decided, 14 December 2026)
+
+- Left panel, always visible: Live, Experiment (with its length in frames and a read-only conversion to seconds or minutes) and Stop. The status information is at the bottom of this panel.
+- The rest of the window is either image mode or trace mode. Each mode has its own panel on the right.
+- Image mode: camera image; right panel with contrast (auto or sliders), a small histogram, and the ROI list (add, rename, delete, save, load).
+- Trace mode: large trace plot; right panel with raw or dF/F, y limits (auto or given), number of samples shown, stacked or overlaid. Below the plot is a bottom panel that holds one exchangeable widget; the first one is the trigger-aligned traces (empty until the NI board exists). New widget types are added to the list in `gui/bottom_widgets.py`.
+- Menu bar: Settings (app settings) and Camera (camera choice and camera settings).
+- All colors and style values are in `gui/theme.py`; changing `ACTIVE_THEME` there changes the whole GUI.
+- dF/F on screen uses a low percentile of the shown window as baseline (`engine.traces.dff`). **Proposed**, see open point 10.
+
 ## 9. Safety and reliability
 
 - Laser off when a recording stops, when the program closes, and when an error occurs

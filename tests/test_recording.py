@@ -211,3 +211,12 @@ def test_write_error_is_reported(recorder, monkeypatch):
     status = recorder.status()
     assert "disk full" in status["error"]
     assert status["frames_saved"] == 0
+
+
+def test_recording_with_fixed_length_stops_by_itself(recorder, tmp_path):
+    name = recorder.start_recording(ROIS, n_frames=30)
+    wait_for(lambda: not recorder.status()["recording"])
+    recorder.stop()
+    assert recorder.status()["frames_saved"] == 30
+    movie = files.read_pid(tmp_path / "data" / f"{name}.pid")
+    assert movie.shape[0] == 30

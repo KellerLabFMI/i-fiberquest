@@ -95,6 +95,7 @@ class Recorder:
         self._frames_saved = 0
         self._frames_dropped = 0
         self._error = None
+        self._frames_to_record = None  # None: record until stop() is called
 
     # --- ROIs and data for the display -------------------------------------
 
@@ -157,17 +158,21 @@ class Recorder:
         if self._acquisition_thread is not None and self._acquisition_thread.is_alive():
             return  # preview is already running
         self.stop()  # tidy up if the acquisition ended by itself after an error
+        self._frames_to_record = None
         self._start_acquisition("internal")
 
-    def start_recording(self, rois, trigger_mode="internal"):
+    def start_recording(self, rois, trigger_mode="internal", n_frames=None):
         """Start saving a new recording. Returns the stack name, for example "S1-T12".
 
+        n_frames: stop by itself after this many frames. None records until stop().
         trigger_mode: "internal" (camera clock) or "external" (NI board, not built yet).
         The save folder and stackID file are read from the config now, so a
         changed config is used without restarting.
         """
         if self._recording:
             raise RuntimeError("A recording is already running.")
+        if n_frames is not None and n_frames < 1:
+            raise ValueError("The number of frames to record must be at least 1.")
         rois = list(rois)
         save_folder = Path(self.config.save_folder)
 
@@ -205,6 +210,7 @@ class Recorder:
             self._rois_version += 1
             self._stack_name = name
 
+        self._frames_to_record = n_frames
         self._write_queue = queue.Queue()
         self._writer_thread = threading.Thread(
             target=self._writer_loop,
@@ -304,6 +310,11 @@ class Recorder:
                     self._frame_times.append(time.perf_counter())
                     if rois_version == self._rois_version:  # ROIs did not change meanwhile
                         self._trace_samples.append((frame_number, means))
+
+                # 3. A recording with a fixed length ends by itself.
+                if self._recording and self._frames_to_record is not None:
+                    if frame_number >= self._frames_to_record:
+                        break
         except Exception as error:
             self._set_error(f"Acquisition stopped: {error}")
         finally:

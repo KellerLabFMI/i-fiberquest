@@ -1,0 +1,280 @@
+"""All colors and style values of the GUI live here, and nowhere else.
+
+To change the look, edit a Theme below. To swap the theme, change ACTIVE_THEME.
+"""
+
+from dataclasses import dataclass
+
+import pyqtgraph as pg
+from PyQt6 import QtGui, QtWidgets
+
+
+@dataclass
+class Theme:
+    # Window
+    background: str  # main window background
+    panel: str  # side panels
+    border: str  # lines around panels, boxes and buttons
+    input: str  # background of text boxes, number boxes and lists
+    text: str
+    text_dim: str  # disabled or less important text
+    # Buttons
+    button: str
+    button_hover: str
+    accent: str  # checked buttons, selected list rows
+    accent_text: str  # text on top of accent, live, experiment and stop colors
+    live: str  # Live button
+    experiment: str  # Experiment button
+    stop: str  # Stop button and the RECORDING indicator
+    warning: str  # saturation warning, errors, dropped frames
+    # Plots
+    plot_background: str
+    plot_axis: str
+    roi: str  # fiber ROI circles and their labels
+    background_roi: str
+    selected_roi: str
+    trace_colors: list  # one per ROI, used again from the start if there are more ROIs
+    # Sizes
+    font_size_pt: int = 10
+    corner_radius_px: int = 6
+    spacing_px: int = 8
+    side_panel_width_px: int = 290
+    primary_button_height_px: int = 52
+
+
+DARK = Theme(
+    background="#1e2227",
+    panel="#272c33",
+    border="#3d4550",
+    input="#171a1e",
+    text="#e6e9ed",
+    text_dim="#7d8590",
+    button="#343b45",
+    button_hover="#414a56",
+    accent="#4c9be8",
+    accent_text="#ffffff",
+    live="#2e9e6b",
+    experiment="#3b7fd6",
+    stop="#d9534f",
+    warning="#ff6b6b",
+    plot_background="#15181c",
+    plot_axis="#a9b1bb",
+    roi="#4dd0e1",
+    background_roi="#c792ea",
+    selected_roi="#ffd54f",
+    trace_colors=[
+        "#4dd0e1",
+        "#ffb74d",
+        "#81c784",
+        "#f06292",
+        "#9fa8da",
+        "#fff176",
+        "#a1887f",
+        "#e57373",
+    ],
+)
+
+LIGHT = Theme(
+    background="#f3f4f6",
+    panel="#ffffff",
+    border="#c9ced6",
+    input="#ffffff",
+    text="#1f2933",
+    text_dim="#8a94a0",
+    button="#e4e7eb",
+    button_hover="#d5dae0",
+    accent="#2f6fcf",
+    accent_text="#ffffff",
+    live="#23875a",
+    experiment="#2f6fcf",
+    stop="#c9403c",
+    warning="#c62828",
+    plot_background="#ffffff",
+    plot_axis="#4a5560",
+    roi="#00acc1",
+    background_roi="#ab47bc",
+    selected_roi="#ffb300",
+    trace_colors=[
+        "#0097a7",
+        "#ef6c00",
+        "#2e7d32",
+        "#c2185b",
+        "#3949ab",
+        "#9e9d24",
+        "#6d4c41",
+        "#c62828",
+    ],
+)
+
+# The theme the whole GUI uses. Change this one line to swap it.
+ACTIVE_THEME = DARK
+
+
+def build_stylesheet(theme):
+    """Return the Qt stylesheet text for a theme."""
+    radius = theme.corner_radius_px
+    return f"""
+QFrame#sidePanel {{
+    background-color: {theme.panel};
+    border: 1px solid {theme.border};
+    border-radius: {radius}px;
+}}
+QGroupBox {{
+    border: 1px solid {theme.border};
+    border-radius: {radius}px;
+    margin-top: 10px;
+    padding-top: 10px;
+    font-weight: bold;
+}}
+QGroupBox::title {{
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0px 4px;
+}}
+QPushButton {{
+    background-color: {theme.button};
+    color: {theme.text};
+    border: 1px solid {theme.border};
+    border-radius: {radius}px;
+    padding: 5px 10px;
+}}
+QPushButton:hover {{
+    background-color: {theme.button_hover};
+}}
+QPushButton:checked {{
+    background-color: {theme.accent};
+    color: {theme.accent_text};
+}}
+QPushButton:disabled {{
+    color: {theme.text_dim};
+}}
+QPushButton#liveButton, QPushButton#experimentButton, QPushButton#stopButton {{
+    color: {theme.accent_text};
+    font-size: {theme.font_size_pt + 4}pt;
+    font-weight: bold;
+    min-height: {theme.primary_button_height_px}px;
+}}
+QPushButton#liveButton {{ background-color: {theme.live}; }}
+QPushButton#experimentButton {{ background-color: {theme.experiment}; }}
+QPushButton#stopButton {{ background-color: {theme.stop}; }}
+QPushButton#liveButton:disabled, QPushButton#experimentButton:disabled,
+QPushButton#stopButton:disabled {{
+    background-color: {theme.button};
+    color: {theme.text_dim};
+}}
+QLabel#stateLabel {{
+    font-size: {theme.font_size_pt + 3}pt;
+    font-weight: bold;
+    border-radius: {radius}px;
+    padding: 6px;
+}}
+QLabel#stateLabel[recording="true"] {{
+    background-color: {theme.stop};
+    color: {theme.accent_text};
+}}
+QLabel[warning="true"] {{
+    color: {theme.warning};
+    font-weight: bold;
+}}
+QCheckBox::indicator {{
+    width: 14px;
+    height: 14px;
+    border: 1px solid {theme.text_dim};
+    border-radius: 3px;
+    background-color: {theme.input};
+}}
+QCheckBox::indicator:checked {{
+    background-color: {theme.accent};
+    border-color: {theme.accent};
+}}
+QLabel#dimLabel {{
+    color: {theme.text_dim};
+}}
+"""
+
+
+def build_palette(theme):
+    """Colors of the standard widgets (text boxes, lists, menus, check boxes)."""
+    roles = QtGui.QPalette.ColorRole
+    palette = QtGui.QPalette()
+    palette.setColor(roles.Window, QtGui.QColor(theme.background))
+    palette.setColor(roles.WindowText, QtGui.QColor(theme.text))
+    palette.setColor(roles.Base, QtGui.QColor(theme.input))
+    palette.setColor(roles.AlternateBase, QtGui.QColor(theme.panel))
+    palette.setColor(roles.Text, QtGui.QColor(theme.text))
+    palette.setColor(roles.Button, QtGui.QColor(theme.button))
+    palette.setColor(roles.ButtonText, QtGui.QColor(theme.text))
+    palette.setColor(roles.Highlight, QtGui.QColor(theme.accent))
+    palette.setColor(roles.HighlightedText, QtGui.QColor(theme.accent_text))
+    palette.setColor(roles.ToolTipBase, QtGui.QColor(theme.panel))
+    palette.setColor(roles.ToolTipText, QtGui.QColor(theme.text))
+    palette.setColor(roles.PlaceholderText, QtGui.QColor(theme.text_dim))
+    disabled = QtGui.QPalette.ColorGroup.Disabled
+    for role in (roles.WindowText, roles.Text, roles.ButtonText):
+        palette.setColor(disabled, role, QtGui.QColor(theme.text_dim))
+    return palette
+
+
+def apply_theme(app, theme=None):
+    """Apply the theme to the Qt application and to pyqtgraph.
+
+    Call this before any window or plot is made.
+    """
+    if theme is None:
+        theme = ACTIVE_THEME
+    app.setStyle("Fusion")  # looks the same on every computer and follows the palette
+    app.setPalette(build_palette(theme))
+    font = app.font()
+    font.setPointSize(theme.font_size_pt)
+    app.setFont(font)
+    app.setStyleSheet(build_stylesheet(theme))
+
+    pg.setConfigOptions(
+        background=theme.plot_background,
+        foreground=theme.plot_axis,
+        antialias=True,
+        imageAxisOrder="row-major",  # images are (height, width): first index is the row
+    )
+
+
+def see_through_brush(color, alpha=50):
+    """A brush of this color that lets what is behind it show (alpha 0 to 255)."""
+    qcolor = QtGui.QColor(color)
+    qcolor.setAlpha(alpha)
+    return pg.mkBrush(qcolor)
+
+
+def trace_color(index, theme=None):
+    """Color of the trace of ROI number index."""
+    if theme is None:
+        theme = ACTIVE_THEME
+    return theme.trace_colors[index % len(theme.trace_colors)]
+
+
+def make_side_panel():
+    """An empty side panel frame with the theme's width, and its vertical layout."""
+    theme = ACTIVE_THEME
+    panel = QtWidgets.QFrame()
+    panel.setObjectName("sidePanel")
+    panel.setFixedWidth(theme.side_panel_width_px)
+    layout = QtWidgets.QVBoxLayout(panel)
+    layout.setContentsMargins(
+        theme.spacing_px, theme.spacing_px, theme.spacing_px, theme.spacing_px
+    )
+    layout.setSpacing(theme.spacing_px)
+    return panel, layout
+
+
+def set_style_flag(widget, name, on):
+    """Switch a stylesheet flag of a widget on or off.
+
+    The stylesheet uses these flags: QLabel[warning="true"] is drawn in the
+    warning color, QLabel#stateLabel[recording="true"] as the recording indicator.
+    """
+    value = "true" if on else "false"
+    if widget.property(name) == value:
+        return
+    widget.setProperty(name, value)
+    # Qt reads the stylesheet again for this widget only after these two calls.
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)

@@ -1,0 +1,196 @@
+"""Trace mode: big plot of the live traces, a bottom panel, and display controls.
+
+The values come from the engine (raw mean of each ROI per frame). This view
+keeps the last samples and draws them. dF/F is computed by the engine function
+zapmap.engine.traces.dff.
+"""
+
+import numpy as np
+import pyqtgraph as pg
+from PyQt6 import QtCore, QtWidgets
+
+from zapmap.engine.traces import dff
+from zapmap.gui import theme
+from zapmap.gui.bottom_widgets import BOTTOM_WIDGET_TYPES
+
+# How many samples are kept. The number shown is chosen in the right panel.
+BUFFER_LENGTH = 20000
+DEFAULT_SAMPLES_SHOWN = 1000
+
+
+class TraceView(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.roi_names = []
+        self.curves = []
+        self.frame_numbers = np.zeros(0, dtype=np.int64)
+        self.values = np.zeros((0, 0), dtype=np.float64)
+
+        # Big plot
+        self.plot = pg.PlotWidget()
+        self.plot.setLabel("bottom", "Frame")
+        self.plot.addLegend(offset=(10, 10))
+        self.plot.showGrid(x=True, y=True, alpha=0.2)
+
+        # Bottom panel: one widget of each kind, shown one at a time
+        self.bottom_widgets = [widget_type() for widget_type in BOTTOM_WIDGET_TYPES]
+        self.bottom_combo = QtWidgets.QComboBox()
+        self.bottom_stack = QtWidgets.QStackedWidget()
+        for widget in self.bottom_widgets:
+            self.bottom_combo.addItem(widget.title)
+            self.bottom_stack.addWidget(widget)
+        self.bottom_combo.currentIndexChanged.connect(self.bottom_stack.setCurrentIndex)
+
+        bottom_header = QtWidgets.QHBoxLayout()
+        bottom_header.addWidget(QtWidgets.QLabel("Bottom panel"))
+        bottom_header.addWidget(self.bottom_combo)
+        bottom_header.addStretch()
+        bottom_panel = QtWidgets.QWidget()
+        bottom_layout = QtWidgets.QVBoxLayout(bottom_panel)
+        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.addLayout(bottom_header)
+        bottom_layout.addWidget(self.bottom_stack)
+
+        splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        splitter.addWidget(self.plot)
+        splitter.addWidget(bottom_panel)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 1)
+
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(splitter)
+        layout.addWidget(self.build_right_panel())
+        self.redraw()
+
+    def build_right_panel(self):
+        self.signal_combo = QtWidgets.QComboBox()
+        self.signal_combo.addItems(["Raw", "dF/F"])
+        self.layout_combo = QtWidgets.QComboBox()
+        self.layout_combo.addItems(["Overlaid", "Stacked"])
+        self.samples_spin = QtWidgets.QSpinBox()
+        self.samples_spin.setRange(10, BUFFER_LENGTH)
+        self.samples_spin.setSingleStep(100)
+        self.samples_spin.setValue(DEFAULT_SAMPLES_SHOWN)
+
+        self.y_auto_check = QtWidgets.QCheckBox("Auto")
+        self.y_auto_check.setChecked(True)
+        self.y_min_spin = QtWidgets.QDoubleSpinBox()
+        self.y_max_spin = QtWidgets.QDoubleSpinBox()
+        for spin in (self.y_min_spin, self.y_max_spin):
+            spin.setRange(-1e6, 1e6)
+            spin.setDecimals(2)
+            spin.setEnabled(False)
+        self.y_min_spin.setValue(0)
+        self.y_max_spin.setValue(3000)
+
+        self.signal_combo.currentIndexChanged.connect(self.redraw)
+        self.layout_combo.currentIndexChanged.connect(self.redraw)
+        self.samples_spin.valueChanged.connect(self.redraw)
+        self.y_auto_check.toggled.connect(self.on_y_auto_toggled)
+        self.y_min_spin.valueChanged.connect(self.redraw)
+        self.y_max_spin.valueChanged.connect(self.redraw)
+
+        display_box = QtWidgets.QGroupBox("Trace display")
+        display_form = QtWidgets.QFormLayout(display_box)
+        display_form.addRow("Signal", self.signal_combo)
+        display_form.addRow("Layout", self.layout_combo)
+        display_form.addRow("Samples shown", self.samples_spin)
+
+        y_box = QtWidgets.QGroupBox("Y limits")
+        y_form = QtWidgets.QFormLayout(y_box)
+        y_form.addRow(self.y_auto_check)
+        y_form.addRow("Minimum", self.y_min_spin)
+        y_form.addRow("Maximum", self.y_max_spin)
+
+        panel, layout = theme.make_side_panel()
+        layout.addWidget(display_box)
+        layout.addWidget(y_box)
+        layout.addStretch()
+        return panel
+
+    # ----- data -----
+
+    def set_rois(self, rois):
+        """Start again with empty buffers and one curve per ROI."""
+        for curve in self.curves:
+            self.plot.removeItem(curve)
+        self.curves = []
+        self.roi_names = [roi.name for roi in rois]
+
+        for index, roi in enumerate(rois):
+            if roi.is_background:
+                pen = pg.mkPen(
+                    theme.ACTIVE_THEME.background_roi, style=QtCore.Qt.PenStyle.DashLine
+                )
+            else:
+                pen = pg.mkPen(theme.trace_color(index), width=1.5)
+            self.curves.append(self.plot.plot(pen=pen, name=roi.name))
+
+        self.frame_numbers = np.zeros(0, dtype=np.int64)
+        self.values = np.zeros((0, len(rois)), dtype=np.float64)
+        for widget in self.bottom_widgets:
+            widget.reset(self.roi_names)
+        self.redraw()
+
+    def add_samples(self, frame_numbers, values):
+        """Add new samples. values has one row per frame and one column per ROI."""
+        frame_numbers = np.asarray(frame_numbers)
+        values = np.asarray(values)
+        if len(frame_numbers) == 0:
+            return
+        if values.ndim != 2 or values.shape[1] != len(self.curves):
+            # Samples made with an older ROI list. Skip them.
+            return
+
+        # A lower frame number means the camera was started again: start again too.
+        if len(self.frame_numbers) > 0 and frame_numbers[0] <= self.frame_numbers[-1]:
+            self.frame_numbers = self.frame_numbers[:0]
+            self.values = self.values[:0]
+            for widget in self.bottom_widgets:
+                widget.reset(self.roi_names)
+
+        self.frame_numbers = np.concatenate([self.frame_numbers, frame_numbers])
+        self.values = np.concatenate([self.values, values])
+        self.frame_numbers = self.frame_numbers[-BUFFER_LENGTH:]
+        self.values = self.values[-BUFFER_LENGTH:]
+
+        for widget in self.bottom_widgets:
+            widget.add_samples(frame_numbers, values, self.roi_names)
+        self.redraw()
+
+    # ----- display -----
+
+    def on_y_auto_toggled(self, auto):
+        self.y_min_spin.setEnabled(not auto)
+        self.y_max_spin.setEnabled(not auto)
+        self.redraw()
+
+    def redraw(self):
+        """Draw the last samples with the settings of the right panel."""
+        show_dff = self.signal_combo.currentText() == "dF/F"
+        stacked = self.layout_combo.currentText() == "Stacked"
+
+        n_shown = self.samples_spin.value()
+        x = self.frame_numbers[-n_shown:]
+        y = self.values[-n_shown:]
+        if show_dff:
+            y = dff(y)
+
+        # Stacked: move each trace up by a fixed step, first ROI on top.
+        step = 0.0
+        if stacked and np.isfinite(y).any():
+            step = 1.1 * np.nanmax(np.nanmax(y, axis=0) - np.nanmin(y, axis=0))
+        n_curves = len(self.curves)
+        for index, curve in enumerate(self.curves):
+            curve.setData(x, y[:, index] + (n_curves - 1 - index) * step)
+
+        label = "dF/F" if show_dff else "Mean of ROI (raw counts)"
+        if stacked:
+            label += ", stacked with an offset"
+        self.plot.setLabel("left", label)
+
+        if self.y_auto_check.isChecked():
+            self.plot.enableAutoRange(axis="y")
+        else:
+            self.plot.setYRange(self.y_min_spin.value(), self.y_max_spin.value(), padding=0)

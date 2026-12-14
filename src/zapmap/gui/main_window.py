@@ -1,20 +1,29 @@
-"""Main window: live image and ROIs on the left, live traces on the right,
-camera settings, start/stop buttons and status in the side panel.
+"""Main window.
+
+Left panel (always there): Live, Experiment and Stop buttons, experiment
+length, and the status at the bottom.
+Right of it: Image mode or Trace mode, each with its own right panel.
+Menu bar: app settings, camera choice and camera settings.
 
 The window only shows what the engine reports and sends commands to it.
 """
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from zapmap.engine.camera import CAMERA_NAMES, create_camera
 from zapmap.engine.config import save_config
 from zapmap.engine.recording import Recorder
+from zapmap.gui import theme
 from zapmap.gui.app_settings_dialog import AppSettingsDialog
-from zapmap.gui.image_panel import ImagePanel
-from zapmap.gui.settings_form import SettingsForm
-from zapmap.gui.trace_panel import TracePanel
+from zapmap.gui.camera_settings_dialog import CameraSettingsDialog
+from zapmap.gui.image_view import ImageView
+from zapmap.gui.trace_view import TraceView
 
 POLL_INTERVAL_MS = 30
+DEFAULT_EXPERIMENT_FRAMES = 15000
+
+# Names shown in the Camera menu. A camera not listed here is shown by its engine name.
+CAMERA_LABELS = {"simulated": "Simulated", "prime95b": "Prime 95B"}
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -27,69 +36,63 @@ class MainWindow(QtWidgets.QMainWindow):
         self.recorder = Recorder(camera, config)
         self.last_frame = None
         self.is_recording = False
+        self.experiment_running = False  # an experiment we started and have not tidied up
+        self.planned_frames = None  # length of the current or last experiment
 
-        self.image_panel = ImagePanel()
-        self.trace_panel = TracePanel()
-        side_panel = self.build_side_panel()
+        self.image_view = ImageView()
+        self.trace_view = TraceView()
+        self.image_view.rois_changed.connect(self.on_rois_changed)
 
-        splitter = QtWidgets.QSplitter()
-        splitter.addWidget(self.image_panel)
-        splitter.addWidget(self.trace_panel)
-        splitter.addWidget(side_panel)
-        self.setCentralWidget(splitter)
-        self.resize(1500, 800)
-        splitter.setSizes([600, 560, 340])  # image, traces, side panel
+        spacing = theme.ACTIVE_THEME.spacing_px
+        central = QtWidgets.QWidget()
+        layout = QtWidgets.QHBoxLayout(central)
+        layout.setContentsMargins(spacing, spacing, spacing, spacing)
+        layout.setSpacing(spacing)
+        layout.addWidget(self.build_left_panel())
+        layout.addWidget(self.build_mode_area(), stretch=1)
+        self.setCentralWidget(central)
+        self.build_menus()
+        self.resize(1500, 850)
 
-        self.image_panel.rois_changed.connect(self.on_rois_changed)
-        self.refresh_camera_widgets()
+        self.image_view.set_saturation_level(self.camera.max_value)
+        self.update_duration_label()
         self.update_status()
 
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.poll_engine)
         self.timer.start(POLL_INTERVAL_MS)
 
-    def build_side_panel(self):
-        # Camera choice and settings
-        self.camera_combo = QtWidgets.QComboBox()
-        self.camera_combo.addItems(CAMERA_NAMES)
-        self.camera_combo.setCurrentText(self.camera_name)
-        self.camera_combo.activated.connect(self.on_camera_chosen)
+    # ----- building the window -----
 
-        self.settings_form = SettingsForm()
-        self.apply_button = QtWidgets.QPushButton("Apply")
-        self.apply_button.clicked.connect(self.apply_settings)
-
-        camera_box = QtWidgets.QGroupBox("Camera")
-        camera_layout = QtWidgets.QVBoxLayout(camera_box)
-        camera_layout.addWidget(self.camera_combo)
-        camera_layout.addWidget(self.settings_form)
-        camera_layout.addWidget(self.apply_button)
-
-        # Start and stop
-        self.preview_button = QtWidgets.QPushButton("Start live view")
-        self.record_button = QtWidgets.QPushButton("Start recording")
+    def build_left_panel(self):
+        self.live_button = QtWidgets.QPushButton("Live")
+        self.live_button.setObjectName("liveButton")
+        self.experiment_button = QtWidgets.QPushButton("Experiment")
+        self.experiment_button.setObjectName("experimentButton")
         self.stop_button = QtWidgets.QPushButton("Stop")
-        self.preview_button.clicked.connect(self.start_preview)
-        self.record_button.clicked.connect(self.start_recording)
+        self.stop_button.setObjectName("stopButton")
+        self.live_button.setToolTip("Show the camera without saving")
+        self.experiment_button.setToolTip("Save a recording of the length below")
+        self.live_button.clicked.connect(self.start_live)
+        self.experiment_button.clicked.connect(self.start_experiment)
         self.stop_button.clicked.connect(self.stop)
 
-        self.app_settings_button = QtWidgets.QPushButton("App settings...")
-        self.app_settings_button.clicked.connect(self.edit_app_settings)
-        # A read-only text box, so a long path does not make the panel wider.
-        self.save_folder_box = QtWidgets.QLineEdit()
-        self.save_folder_box.setReadOnly(True)
-
-        run_box = QtWidgets.QGroupBox("Acquisition")
-        run_layout = QtWidgets.QVBoxLayout(run_box)
-        run_layout.addWidget(self.preview_button)
-        run_layout.addWidget(self.record_button)
-        run_layout.addWidget(self.stop_button)
-        run_layout.addWidget(QtWidgets.QLabel("Save folder:"))
-        run_layout.addWidget(self.save_folder_box)
-        run_layout.addWidget(self.app_settings_button)
+        self.frames_spin = QtWidgets.QSpinBox()
+        self.frames_spin.setRange(1, 10_000_000)
+        self.frames_spin.setSingleStep(500)
+        self.frames_spin.setValue(DEFAULT_EXPERIMENT_FRAMES)
+        self.frames_spin.setSuffix(" frames")
+        self.frames_spin.valueChanged.connect(self.update_duration_label)
+        self.duration_label = QtWidgets.QLabel()
+        self.duration_label.setObjectName("dimLabel")
+        length_form = QtWidgets.QFormLayout()
+        length_form.addRow("Length", self.frames_spin)
+        length_form.addRow("", self.duration_label)
 
         # Status
         self.state_label = QtWidgets.QLabel()
+        self.state_label.setObjectName("stateLabel")
+        self.state_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.stack_name_label = QtWidgets.QLabel()
         self.stack_name_label.setTextInteractionFlags(
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
@@ -98,44 +101,84 @@ class MainWindow(QtWidgets.QMainWindow):
         self.frames_dropped_label = QtWidgets.QLabel()
         self.frame_rate_label = QtWidgets.QLabel()
         self.disk_free_label = QtWidgets.QLabel()
+        # A read-only text box, so a long path does not make the panel wider.
+        self.save_folder_box = QtWidgets.QLineEdit()
+        self.save_folder_box.setReadOnly(True)
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
-        self.error_label.setStyleSheet("color: red;")
+        theme.set_style_flag(self.error_label, "warning", True)
 
         status_box = QtWidgets.QGroupBox("Status")
-        status_layout = QtWidgets.QFormLayout(status_box)
-        status_layout.addRow("State", self.state_label)
-        status_layout.addRow("Stack", self.stack_name_label)
-        status_layout.addRow("Frames saved", self.frames_saved_label)
-        status_layout.addRow("Dropped frames", self.frames_dropped_label)
-        status_layout.addRow("Frame rate", self.frame_rate_label)
-        status_layout.addRow("Free disk space", self.disk_free_label)
-        status_layout.addRow(self.error_label)
+        status_form = QtWidgets.QFormLayout(status_box)
+        status_form.addRow(self.state_label)
+        status_form.addRow("Stack", self.stack_name_label)
+        status_form.addRow("Frames saved", self.frames_saved_label)
+        status_form.addRow("Dropped frames", self.frames_dropped_label)
+        status_form.addRow("Frame rate", self.frame_rate_label)
+        status_form.addRow("Free disk space", self.disk_free_label)
+        status_form.addRow(QtWidgets.QLabel("Save folder"))
+        status_form.addRow(self.save_folder_box)
+        status_form.addRow(self.error_label)
 
-        panel = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(panel)
-        layout.addWidget(camera_box)
-        layout.addWidget(run_box)
-        layout.addWidget(status_box)
+        panel, layout = theme.make_side_panel()
+        layout.addWidget(self.live_button)
+        layout.addWidget(self.experiment_button)
+        layout.addLayout(length_form)
+        layout.addWidget(self.stop_button)
         layout.addStretch()
+        layout.addWidget(status_box)
+        return panel
 
-        # The settings form can be long, so let the side panel scroll.
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidget(panel)
-        scroll.setWidgetResizable(True)
-        scroll.setMinimumWidth(320)
-        return scroll
+    def build_mode_area(self):
+        """Image / Traces switch on top, the chosen view underneath."""
+        self.image_mode_button = QtWidgets.QPushButton("Image")
+        self.trace_mode_button = QtWidgets.QPushButton("Traces")
+        self.mode_buttons = QtWidgets.QButtonGroup(self)  # only one can be checked
+        for index, button in enumerate([self.image_mode_button, self.trace_mode_button]):
+            button.setCheckable(True)
+            button.setMinimumWidth(120)
+            self.mode_buttons.addButton(button, index)
+        self.image_mode_button.setChecked(True)
+
+        self.mode_stack = QtWidgets.QStackedWidget()
+        self.mode_stack.addWidget(self.image_view)
+        self.mode_stack.addWidget(self.trace_view)
+        self.mode_buttons.idClicked.connect(self.mode_stack.setCurrentIndex)
+
+        switch_row = QtWidgets.QHBoxLayout()
+        switch_row.addWidget(self.image_mode_button)
+        switch_row.addWidget(self.trace_mode_button)
+        switch_row.addStretch()
+
+        area = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(area)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(theme.ACTIVE_THEME.spacing_px)
+        layout.addLayout(switch_row)
+        layout.addWidget(self.mode_stack)
+        return area
+
+    def build_menus(self):
+        self.settings_menu = self.menuBar().addMenu("Settings")
+        self.settings_menu.addAction("App settings...", self.edit_app_settings)
+
+        self.camera_menu = self.menuBar().addMenu("Camera")
+        camera_group = QtGui.QActionGroup(self)  # only one can be checked
+        self.camera_actions = {}
+        for name in CAMERA_NAMES:
+            action = self.camera_menu.addAction(CAMERA_LABELS.get(name, name))
+            action.setCheckable(True)
+            action.setChecked(name == self.camera_name)
+            # name=name keeps the name of this turn of the loop.
+            action.triggered.connect(lambda checked, name=name: self.choose_camera(name))
+            camera_group.addAction(action)
+            self.camera_actions[name] = action
+        self.camera_menu.addSeparator()
+        self.camera_menu.addAction("Camera settings...", self.edit_camera_settings)
 
     # ----- camera -----
 
-    def refresh_camera_widgets(self):
-        """Rebuild the settings form and the saturation level from the camera."""
-        self.settings_form.rebuild(self.camera.list_settings())
-        self.image_panel.set_saturation_level(self.camera.max_value)
-        self.save_folder_box.setText(str(self.config.save_folder))
-
-    def on_camera_chosen(self):
-        new_name = self.camera_combo.currentText()
+    def choose_camera(self, new_name):
         if new_name == self.camera_name:
             return
 
@@ -146,7 +189,8 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as error:
             # For example the camera driver is not installed. Keep the old camera.
             QtWidgets.QMessageBox.warning(self, "Camera", str(error))
-            self.camera_combo.setCurrentText(self.camera_name)
+            self.camera_actions[self.camera_name].setChecked(True)
+            self.update_status()
             return
 
         self.recorder.close()  # also closes the old camera
@@ -154,27 +198,32 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camera_name = new_name
         self.recorder = Recorder(self.camera, self.config)
         self.last_frame = None
-        self.image_panel.has_image = False
-        self.refresh_camera_widgets()
+        self.image_view.set_saturation_level(self.camera.max_value)
+        self.update_duration_label()
         self.on_rois_changed()
         self.update_status()
 
-    def apply_settings(self):
+    def edit_camera_settings(self):
+        dialog = CameraSettingsDialog(self.camera, self.apply_camera_settings, self)
+        dialog.exec()
+
+    def apply_camera_settings(self, changed_values):
+        """Stop acquisition, change the settings, start live view again if it was on."""
         was_running = self.recorder.status()["running"]
         if was_running:
             self.recorder.stop()
 
-        for name, value in self.settings_form.changed_values().items():
+        for name, value in changed_values.items():
             try:
                 self.camera.set_setting(name, value)
             except ValueError as error:
                 QtWidgets.QMessageBox.warning(self, "Camera settings", str(error))
                 break
 
-        # Show what the camera really uses now.
-        self.refresh_camera_widgets()
+        self.image_view.set_saturation_level(self.camera.max_value)
+        self.update_duration_label()
         if was_running:
-            self.start_preview()
+            self.start_live()
 
     # ----- app settings -----
 
@@ -190,32 +239,56 @@ class MainWindow(QtWidgets.QMainWindow):
             save_config(self.config)
         except OSError as error:
             QtWidgets.QMessageBox.warning(self, "App settings", str(error))
-        self.save_folder_box.setText(str(self.config.save_folder))
+        self.update_status()
 
     # ----- commands -----
 
     def on_rois_changed(self):
-        rois = self.image_panel.get_rois()
+        rois = self.image_view.get_rois()
         self.recorder.set_rois(rois)
-        self.trace_panel.set_rois(rois)
+        self.trace_view.set_rois(rois)
 
-    def start_preview(self):
+    def start_live(self):
+        self.planned_frames = None
         try:
             self.recorder.start_preview()
         except Exception as error:
-            QtWidgets.QMessageBox.warning(self, "Start live view", str(error))
+            QtWidgets.QMessageBox.warning(self, "Live", str(error))
         self.update_status()
 
-    def start_recording(self):
+    def start_experiment(self):
+        n_frames = self.frames_spin.value()
         try:
-            self.recorder.start_recording(self.image_panel.get_rois())
+            self.recorder.start_recording(self.image_view.get_rois(), n_frames=n_frames)
         except Exception as error:
-            QtWidgets.QMessageBox.warning(self, "Start recording", str(error))
+            QtWidgets.QMessageBox.warning(self, "Experiment", str(error))
+        else:
+            self.planned_frames = n_frames
+            self.experiment_running = True
         self.update_status()
 
     def stop(self):
+        self.experiment_running = False
         self.recorder.stop()
         self.update_status()
+
+    # ----- experiment length -----
+
+    def update_duration_label(self):
+        """Show the experiment length in seconds or minutes."""
+        try:
+            frame_rate = float(self.camera.get_setting("frame_rate_hz"))
+        except ValueError:
+            frame_rate = 0.0  # this camera has no frame rate setting
+        if frame_rate <= 0:
+            self.duration_label.setText("")
+            return
+        seconds = self.frames_spin.value() / frame_rate
+        if seconds < 120:
+            duration = f"{seconds:.1f} s"
+        else:
+            duration = f"{seconds / 60:.1f} min"
+        self.duration_label.setText(f"= {duration} at {frame_rate:g} Hz")
 
     # ----- polling -----
 
@@ -225,11 +298,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if frame is not None and frame is not self.last_frame:
             self.last_frame = frame
             # The camera maximum can change with the camera mode (12 or 16 bit).
-            self.image_panel.set_saturation_level(self.camera.max_value)
-            self.image_panel.show_frame(frame)
+            self.image_view.set_saturation_level(self.camera.max_value)
+            self.image_view.show_frame(frame)
 
+        # The trace buffers fill in both modes.
         frame_numbers, values = self.recorder.new_trace_samples()
-        self.trace_panel.add_samples(frame_numbers, values)
+        self.trace_view.add_samples(frame_numbers, values)
 
         self.update_status()
 
@@ -238,43 +312,45 @@ class MainWindow(QtWidgets.QMainWindow):
         running = status["running"]
         recording = status["recording"]
 
+        # An experiment with a fixed length ends by itself. Tidy up once.
+        if self.experiment_running and not recording:
+            self.experiment_running = False
+            self.recorder.stop()
+            status = self.recorder.status()
+            running = status["running"]
+
         if recording:
             self.state_label.setText("RECORDING")
-            self.state_label.setStyleSheet(
-                "color: white; background-color: red; font-weight: bold; padding: 4px;"
-            )
         elif running:
-            self.state_label.setText("Live view (not saving)")
-            self.state_label.setStyleSheet("")
+            self.state_label.setText("Live (not saving)")
         else:
             self.state_label.setText("Stopped")
-            self.state_label.setStyleSheet("")
+        theme.set_style_flag(self.state_label, "recording", recording)
 
         self.stack_name_label.setText(str(status["stack_name"] or "-"))
-        self.frames_saved_label.setText(str(status["frames_saved"]))
+        if self.planned_frames is None:
+            self.frames_saved_label.setText(str(status["frames_saved"]))
+        else:
+            self.frames_saved_label.setText(f"{status['frames_saved']} / {self.planned_frames}")
         dropped = status["frames_dropped"]
         self.frames_dropped_label.setText(str(dropped))
-        self.frames_dropped_label.setStyleSheet("color: red;" if dropped else "")
-        self.frame_rate_label.setText(self.format_number(status["frame_rate_hz"], "Hz"))
-        self.disk_free_label.setText(self.format_number(status["disk_free_gb"], "GB"))
+        theme.set_style_flag(self.frames_dropped_label, "warning", dropped > 0)
+        self.frame_rate_label.setText(f"{status['frame_rate_hz']:.1f} Hz")
+        self.disk_free_label.setText(f"{status['disk_free_gb']:.1f} GB")
+        self.save_folder_box.setText(str(self.config.save_folder))
+        self.save_folder_box.setToolTip(str(self.config.save_folder))
         self.error_label.setText(f"Error: {status['error']}" if status["error"] else "")
 
-        self.preview_button.setEnabled(not running)
-        self.record_button.setEnabled(not recording)
+        self.live_button.setEnabled(not running)
+        self.experiment_button.setEnabled(not recording)
         self.stop_button.setEnabled(running or recording)
-        self.camera_combo.setEnabled(not recording)
-        self.settings_form.setEnabled(not recording)
-        self.apply_button.setEnabled(not recording)
-        self.app_settings_button.setEnabled(not recording)
+        self.frames_spin.setEnabled(not recording)
+        self.settings_menu.setEnabled(not recording)
+        self.camera_menu.setEnabled(not recording)
 
         if recording != self.is_recording:
             self.is_recording = recording
-            self.image_panel.set_locked(recording)
-
-    def format_number(self, value, unit):
-        if value is None:
-            return "-"
-        return f"{value:.1f} {unit}"
+            self.image_view.set_locked(recording)
 
     def closeEvent(self, event):
         self.timer.stop()

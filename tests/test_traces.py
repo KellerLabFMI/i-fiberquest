@@ -34,3 +34,15 @@ def test_roi_partly_outside_the_frame():
 
 def test_no_rois():
     assert roi_means(np.zeros((5, 5), dtype=np.uint16), []).shape == (0,)
+
+
+def test_dff_uses_low_percentile_as_baseline():
+    from zapmap.engine.traces import dff
+
+    values = np.full((100, 2), 200.0)
+    values[50:55, 0] = 300.0
+    result = dff(values)
+    assert result.shape == (100, 2)
+    assert result[0, 0] == 0.0
+    assert result[50, 0] == 0.5
+    assert np.all(result[:, 1] == 0.0)

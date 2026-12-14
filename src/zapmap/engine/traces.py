@@ -66,3 +66,19 @@ def roi_means(frame, rois):
         if pixels.size > 0:
             means[i] = pixels.mean()
     return means
+
+
+def dff(values, baseline_percentile=10):
+    """Turn raw traces into dF/F for display.
+
+    values: array (n_samples, n_rois). The baseline F0 of each ROI is a low
+    percentile of the samples given, so it follows the window that is shown.
+    Returns (F - F0) / F0, same shape. This definition is a proposal
+    (spec section 11, point 10) and is used only for display; files hold raw means.
+    """
+    values = np.asarray(values, dtype=float)
+    if values.shape[0] == 0:
+        return values.copy()
+    baseline = np.nanpercentile(values, baseline_percentile, axis=0)
+    baseline[baseline == 0] = np.nan
+    return (values - baseline) / baseline
