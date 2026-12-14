@@ -1,0 +1,51 @@
+---
+paths:
+  - "src/zapmap/engine/files*"
+  - "src/zapmap/engine/recording*"
+  - "src/zapmap/engine/daq*"
+  - "src/zapmap/engine/camera*"
+  - "tests/**"
+---
+
+# Output file formats
+
+Source: `docs/specification.md` section 6. Keep this file and the spec in agreement.
+
+All files of one recording share one base name: `S1-T<stackID>.<ext>`.
+
+## `.pid` movie (same layout as lab `.wid`)
+
+- No file header. The file is just frames, one after the other.
+- Each frame: `uint16` height, `uint16` width, then height x width pixels as `uint16`.
+- Little-endian.
+- Pixels in column order (MATLAB order): `frame.astype("<u2").tobytes(order="F")` for an array of shape (height, width).
+- No timestamp pixels (unlike pco `.wid`). Frame times come from the aux file. Do not use the `'meta'` option of `load_wid_data` on `.pid` files.
+- Write each frame as it arrives so the file is valid after an early stop.
+
+## `.pii` camera settings
+
+Text, `.wii` style: a `[section]` line, then `name = value` lines. Python's `configparser` writes this.
+At least: frame rate, exposure time, camera ROI (position and size), binning, bit depth mode, number of frames saved, camera model.
+
+## `.lvd` aux data (status: Proposed, header meaning to confirm)
+
+- 32-byte header: four 64-bit big-endian numbers (assumed `float64`, `>f8`; check against the example file): sampling rate, number of channels, date-time number, input range. Numbers 3 and 4 were inferred from one file.
+- Then samples as `>f8`, interleaved: all channels for time point 1, then all channels for time point 2, and so on.
+- Write with numpy: `data.astype(">f8").tofile(f)` for an array of shape (n_samples, n_channels) in C order.
+- About 720 MB for 10 channels, 15 minutes, 10 kHz.
+
+## `.ach` aux channel list
+
+Text file. For each channel: name, value range, key, description, physical channel (for example `Dev1/ai4`).
+Copy the exact layout from a lab example file before writing the writer.
+
+## StackID
+
+- One number in a text file on the shared drive.
+- At recording start: read, add one, write back, use the new number. Lock the file while doing this (Proposed).
+- If the shared drive is not reachable, refuse to record with a clear message (Proposed).
+
+## Checks
+
+- Before start: enough free disk space (`shutil.disk_usage`).
+- After stop: frames saved == camera triggers sent; warn if not.

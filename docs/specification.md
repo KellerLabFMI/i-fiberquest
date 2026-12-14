@@ -1,0 +1,279 @@
+# MAP acquisition software: specification
+
+Version 0.1, 14 December 2026. Written from the planning discussion with Leonardo.
+
+Items marked **Decided** were stated by Leonardo. Items marked **Proposed** are suggestions that still need a yes or no. Section 11 lists the open points.
+
+---
+
+## 1. Purpose
+
+Software to run the multisite fiber photometry setup with optogenetic stimulation:
+
+- record the fiber bundle with the camera and save the raw movie
+- record auxiliary analog signals with the NI board
+- aim a laser at one fiber at a time with the galvos and deliver timed light pulses
+- show live traces and stimulation responses during the recording
+
+The software does not have to look fancy. It has to be reliable and simple to change.
+
+## 2. Summary of decisions
+
+| Topic | Decision | Status |
+|---|---|---|
+| Language and GUI | Python, PyQt6, pyqtgraph for images and plots | Decided (PyQt6), Proposed (pyqtgraph) |
+| GUI and engine | Kept separate; engine works without the GUI | Decided |
+| Camera code | Separate module, so another camera can be added later | Decided |
+| Galvo control | NI board through the Python NI-DAQmx wrapper (`nidaqmx`) | Decided |
+| Master clock | The NI board times everything | Decided |
+| Computers | One computer for movie, aux and display | Proposed |
+| Main outputs | Raw movie + aux file per recording | Decided |
+| Movie format | Raw binary, same layout as the lab `.wid` files, extension `.pid` | Decided |
+| Movie settings file | Text file, extension `.pii` | Decided |
+| Aux format | Lab `.lvd` + `.ach` format, 10 kHz, up to about 10 channels | Proposed |
+| File names | Lab naming with a stackID read from a shared text file | Decided |
+| Recording | One continuous movie per recording | Decided |
+| Session length | 5 to 15 minutes | Decided |
+| Fiber layout | 2D layout must stay possible (both galvo axes used) | Decided |
+| Laser power | Changes only between trials | Decided |
+| Protocols | External text files, imported and edited in the GUI | Decided |
+| Trial order | Block randomization done by the software | Decided |
+| Closed loop | None; stimulation never depends on behavior | Decided |
+| Second LED / interleaved frames | Not planned | Decided |
+| Lab metafile pipeline | Files do not need to fit it directly | Decided |
+| Power meter | Values typed in by hand | Decided |
+| Mouse, drug, session info | Recorded separately, not in this software | Decided |
+| NI board model | USB-6211 is too limited; a different board can be considered | Open |
+
+## 3. Hardware
+
+| Device | Role | Control |
+|---|---|---|
+| Photometrics Prime 95B | Imaging camera | Vendor Python wrapper (PyVCAM), triggered by the NI board |
+| Thorlabs GVS002 galvos | Aim the laser at a fiber | 2 analog outputs |
+| Coherent OBIS LX 473 nm | Stimulation light | Gate signal from the NI board; power over USB or analog input |
+| LED (565 or 590 nm) | Excitation light | Open (see section 11) |
+| NI board | Clock, outputs, aux inputs | `nidaqmx` |
+| Eye camera | Pupil | Its strobe is recorded as an aux channel |
+| Treadmill | Running | Recorded as an aux channel |
+
+### 3.1 NI board
+
+The USB-6211 has 2 analog outputs, 2 counters and digital lines that are not hardware-timed. With both analog outputs on the galvos, it cannot time the laser gate on selected frames in a clean way.
+
+**Proposed:** a board with hardware-timed digital outputs (NI X Series, for example USB-6343: 32 analog inputs, 4 analog outputs, 48 digital lines, 4 counters). Then one clock drives everything:
+
+| Signal | Line type |
+|---|---|
+| Galvo X | Analog output |
+| Galvo Y | Analog output |
+| Laser power (optional) | Analog output |
+| Camera trigger | Timed digital output |
+| Laser gate | Timed digital output |
+| All aux channels | Analog inputs |
+
+A smaller X Series board with 2 analog outputs also works; laser power is then set over USB between trials.
+
+### 3.2 Aux channels (about 10, all at 10 kHz)
+
+| Channel | Source |
+|---|---|
+| Camera trigger | Copy of the signal sent to the camera |
+| Camera exposure | "Expose out" signal from the camera |
+| Laser gate | Copy of the gate signal |
+| Galvo X command | Copy of the analog output |
+| Galvo Y command | Copy of the analog output |
+| Running | Treadmill |
+| Eye camera strobe | Eye camera |
+| Spare channels | Other behavior signals |
+
+## 4. Timing
+
+- Frame rate target: about 50 Hz (20 ms per frame). Exposure adjustable.
+- Each frame period contains: exposure, readout, then a dark gap.
+- Laser pulses (2 to 5 ms) are placed only in the dark gap, so they never overlap the exposure or readout.
+- Because of this, pulse rates within a train are the frame rate or the frame rate divided by a whole number.
+- The galvos move only between trials, and rest on a "park" position away from all fibers when no stimulation is planned.
+- Before a recording starts, the software calculates exposure + readout + pulse width from the camera's reported readout time. It refuses to start if they do not fit in the frame period.
+- The board that sends the camera triggers also records the aux channels, so the movie and the aux file share one clock.
+
+## 5. Software architecture
+
+### 5.1 Two layers
+
+**Engine** (plain Python package, no Qt code):
+
+| Module | Job |
+|---|---|
+| `camera` | One common interface; one implementation for the Prime 95B; one simulated camera |
+| `daq` | Output waveforms, aux input; one simulated board |
+| `laser` | Power, on/off, safety limit; one simulated laser |
+| `protocol` | Read, check and write protocol files; build the trial order |
+| `calibration` | Galvo-to-pixel mapping, stimulation sites, power tables |
+| `recording` | Runs a recording: starts devices, writes files, writes the trial log |
+| `traces` | Mean of each ROI per frame, for display |
+| `files` | StackID handling and file naming |
+
+**GUI** (PyQt6): only shows data from the engine and sends commands to it.
+
+The engine must be usable from a script without the GUI.
+
+### 5.2 Rules
+
+- Writing the movie, writing the aux data and updating the display are three independent jobs. Only the display is allowed to skip data.
+- The camera settings form in the GUI is built from the list of settings that the camera module reports. A new camera then needs no GUI changes.
+- Simulated devices allow development and testing away from the setup.
+- All settings live in text configuration files.
+
+## 6. Output files
+
+All files of one recording share one name and differ only in the extension, following the lab convention: `S1-T<stackID>.<ext>`.
+
+| File | Content | Format |
+|---|---|---|
+| `.pid` | Photometry movie | Raw binary, lab `.wid` layout |
+| `.pii` | Camera settings | Text, like the lab `.wii` |
+| `.lvd` | Aux traces | Lab format (Proposed) |
+| `.ach` | Aux channel list | Lab format (Proposed) |
+| protocol copy | The protocol used | Text (extension to choose) |
+| trial log | One line per trial: number, condition, site, power, frame number | Text (extension to choose) |
+| calibration copy | Calibration used | Text (extension to choose) |
+
+### 6.1 `.pid` layout (same as `.wid`, taken from `load_wid_data.m`)
+
+- No file header; the file is a sequence of frames.
+- Each frame: two unsigned 16-bit numbers (image height, then width), followed by all pixels as unsigned 16-bit numbers.
+- Little-endian byte order.
+- Pixels are stored column by column (MATLAB order). In Python: `frame.tobytes(order="F")` for a frame array of shape (height, width).
+- The pco camera writes a timestamp into the first 14 pixels of each `.wid` frame. The `.pid` file does **not** contain this. Frame times come from the aux file. The `'meta'` option of `load_wid_data` therefore must not be used on `.pid` files.
+
+### 6.2 `.pii` content
+
+Text file in the same style as `.wii` (`[section]` line, then `name = value` lines). At least: frame rate, exposure time, camera ROI (position and size), binning, bit depth mode, number of frames saved, camera model.
+
+### 6.3 `.lvd` and `.ach` (as seen in the lab example file)
+
+- `.lvd`: 32-byte header of four 64-bit big-endian numbers (sampling rate, number of channels, a date-time number, input range), then the samples as 64-bit big-endian numbers, one value per channel per time point.
+- `.ach`: text file with, for each channel: name, value range, key, description, physical channel (for example `Dev1/ai4`).
+- The meaning of header numbers 3 and 4 is inferred from one file and should be confirmed.
+- Size: about 720 MB for 10 channels and 15 minutes.
+
+### 6.4 StackID
+
+- A text file on the shared drive holds one number.
+- At the start of a recording the software reads it, adds one, writes it back, and uses the new number.
+- Several lab computers write to this file. This has not caused problems so far. **Proposed:** lock the file during read and write anyway.
+- **Proposed:** if the shared drive cannot be reached, the software refuses to record and shows a clear message.
+
+### 6.5 Checks
+
+- Before starting: enough free disk space for the planned recording.
+- After stopping: the number of saved frames equals the number of camera triggers sent; warn if not.
+- Files stay valid if a recording is stopped early.
+- **Proposed:** record to a local SSD, then copy to the shared drive.
+
+## 7. Stimulation protocols
+
+- Stored as text files outside the program (YAML proposed), so they can be shared and kept under source control.
+- The GUI can import, edit and save them.
+
+### 7.1 Content of a protocol
+
+- Baseline time before the first trial and after the last one
+- List of conditions. A condition is: stimulation site, power (in mW at the fiber tip), pulse width, number of pulses, pulse rate
+- Number of repeats (blocks)
+- Time between trials (fixed value or a range)
+- Randomization settings
+
+A protocol with no conditions is a baseline-only recording. It runs from the same main screen.
+
+### 7.2 Trial order
+
+- Block randomization: every block contains each condition once, in shuffled order. A new block starts only when the previous one is complete.
+- Optional rule: never the same site twice in a row, also across two blocks.
+- The order used and the random seed are saved with the recording.
+
+### 7.3 Checks before running
+
+- Pulses fit in the dark gap.
+- Requested power is inside the calibrated range and below the safety limit.
+- All sites named in the protocol exist in the current calibration.
+- **Proposed:** a plot of the planned timeline (frames, pulses, galvo moves).
+
+## 8. GUI
+
+### 8.1 Main view
+
+- One live trace per ROI, raw or dF/F
+- Markers at stimulation times
+- Start and stop, protocol selection, current stackID
+- Status: frames saved, dropped frames, disk space, laser state
+
+### 8.2 Live image preview (on demand)
+
+- Used to focus the fibers, draw ROIs and troubleshoot; not active all the time
+- Saturation warning and histogram
+- Draw, move and resize ROIs; one ROI per fiber plus an optional background ROI
+- **Proposed:** automatic fiber detection that is then adjusted by hand
+- ROI sets can be saved and loaded
+
+### 8.3 Camera settings
+
+- Simple form: ROI, binning, frame rate, exposure and other settings the camera reports
+- Changed rarely, so no need for live interaction
+
+### 8.4 Stimulation calibration
+
+- **Location:** find the mapping between galvo voltages and camera pixels, then click a fiber on the image to aim at it. Fine adjustment per fiber.
+- **Sites:** a named list of stimulation sites (fiber, galvo X and Y) plus the park position.
+- **Power:** for each site, a table of laser setting against measured mW at the fiber tip, typed in by hand. Protocols are then written in mW.
+- Test pulse button for a single site.
+- Calibrations are saved with their date.
+
+### 8.5 Stimulation response preview
+
+- Grid: stimulated site by recorded fiber
+- Stimulus-triggered average with shading, updated after each trial
+- Toggle to also show the single trials
+
+## 9. Safety and reliability
+
+- Laser off when a recording stops, when the program closes, and when an error occurs
+- Maximum laser power set in a configuration file; the GUI cannot go above it
+- Laser state always visible
+- Galvos on the park position when not stimulating
+
+## 10. Not included
+
+- Closed-loop stimulation
+- A second LED or interleaved frames
+- Direct output in the lab metafile format
+- Reading a power meter from the computer
+- Entering mouse, drug or session information
+
+## 11. Open points
+
+1. Which NI board to buy or borrow (section 3.1).
+2. Laser power: over USB between trials, or through an analog output.
+3. LED: always on, or switched with the exposure? Power set by a knob or by the software?
+4. Eye camera: which program records it, and how does it get the same stackID and start time?
+5. Does the software need to send or receive a start signal (the lab aux files have a "Shutter" channel for this)?
+6. Confirm the aux format (`.lvd` + `.ach`) and the meaning of the `.lvd` header numbers.
+7. Extensions for the protocol copy, trial log and calibration copy.
+8. Record to a local SSD and copy afterwards?
+9. Location calibration method: fluorescent slide, or an automatic galvo scan that looks for the glow of each fiber (to be tested).
+10. dF/F on screen: how to define the baseline; subtract a background ROI or not.
+11. Installation: the lab installs Python packages only from conda-forge and bioconda. The camera wrapper (PyVCAM) is installed from GitHub as far as known, so this needs to be checked.
+    *Note, 14 Dec 2026:* the environment is now managed with uv (packages from PyPI, no conda). PyVCAM 2.3.2 is on PyPI with Windows wheels for Python 3.9 to 3.14, so it installs with uv. It still needs the Photometrics PVCAM runtime installed on the computer.
+12. Meaning of the `S1` prefix in file names, and whether it is always `S1` here.
+
+## 12. Suggested build order
+
+1. Engine skeleton with simulated camera, board and laser
+2. File writing (`.pid`, `.pii`, `.lvd`, `.ach`, stackID) and a check that `load_wid_data` reads a `.pid` file
+3. Real camera with triggered acquisition; real board with aux recording
+4. GUI: live preview, ROIs, camera settings
+5. GUI: main view with live traces; baseline-only recordings
+6. Galvo and laser: calibration screens
+7. Protocols: file format, editor, trial order, timed stimulation
+8. Stimulation response preview
