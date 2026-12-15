@@ -4,9 +4,14 @@ To change the look, edit a Theme below. To swap the theme, change ACTIVE_THEME.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pyqtgraph as pg
-from PyQt6 import QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtSvg, QtWidgets
+
+# Icons are Lucide icons (https://lucide.dev, ISC license, see icons/LICENSE),
+# stored in the repository as SVG files so the app needs no network.
+ICON_FOLDER = Path(__file__).parent / "icons"
 
 
 @dataclass
@@ -240,6 +245,42 @@ def apply_theme(app, theme=None):
         antialias=True,
         imageAxisOrder="row-major",  # images are (height, width): first index is the row
     )
+
+
+def _icon_pixmap(svg_text, color, size_px):
+    """Draw an SVG icon in one color. Lucide icons draw with "currentColor"."""
+    renderer = QtSvg.QSvgRenderer(svg_text.replace("currentColor", color).encode("utf-8"))
+    pixmap = QtGui.QPixmap(size_px, size_px)
+    pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(pixmap)
+    renderer.render(painter)
+    painter.end()
+    return pixmap
+
+
+def icon(name, color=None, theme=None):
+    """A Lucide icon from the icons folder, in a theme color.
+
+    name: file name without ".svg", for example "copy".
+    color: defaults to the theme's text color. A disabled button shows the
+    icon in the dim text color.
+    """
+    if theme is None:
+        theme = ACTIVE_THEME
+    if color is None:
+        color = theme.text
+    svg_text = (ICON_FOLDER / f"{name}.svg").read_text(encoding="utf-8")
+    result = QtGui.QIcon()
+    result.addPixmap(_icon_pixmap(svg_text, color, 64), QtGui.QIcon.Mode.Normal)
+    result.addPixmap(_icon_pixmap(svg_text, theme.text_dim, 64), QtGui.QIcon.Mode.Disabled)
+    return result
+
+
+def set_button_icon(button, name, color=None):
+    """Put a Lucide icon in front of the text of a button, with a little room between."""
+    button.setIcon(icon(name, color))
+    if button.text() and not button.text().startswith(" "):
+        button.setText(" " + button.text())
 
 
 def see_through_brush(color, alpha=50):

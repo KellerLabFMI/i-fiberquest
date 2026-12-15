@@ -76,6 +76,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.experiment_button.setObjectName("experimentButton")
         self.stop_button = QtWidgets.QPushButton("Stop")
         self.stop_button.setObjectName("stopButton")
+        on_color = theme.ACTIVE_THEME.accent_text  # these buttons have a colored background
+        theme.set_button_icon(self.live_button, "eye", on_color)
+        theme.set_button_icon(self.experiment_button, "circle-dot", on_color)
+        theme.set_button_icon(self.stop_button, "square", on_color)
+        for button in (self.live_button, self.experiment_button, self.stop_button):
+            button.setIconSize(QtCore.QSize(22, 22))
         self.live_button.setToolTip("Show the camera without saving")
         self.experiment_button.setToolTip("Save a recording of the length below")
         self.live_button.clicked.connect(self.start_live)
@@ -104,11 +110,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         # Small button right of the stack name: copies the stackID number.
         self.copy_stack_id_button = QtWidgets.QToolButton()
-        copy_icon = QtGui.QIcon.fromTheme(QtGui.QIcon.ThemeIcon.EditCopy)
-        if copy_icon.isNull():
-            self.copy_stack_id_button.setText("Copy")
-        else:
-            self.copy_stack_id_button.setIcon(copy_icon)
+        theme.set_button_icon(self.copy_stack_id_button, "copy")
         self.copy_stack_id_button.setAutoRaise(True)
         self.copy_stack_id_button.setToolTip("Copy the stackID number to the clipboard")
         self.copy_stack_id_button.clicked.connect(self.copy_stack_id)
@@ -151,6 +153,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """Image / Traces switch on top, the chosen view underneath."""
         self.image_mode_button = QtWidgets.QPushButton("Image")
         self.trace_mode_button = QtWidgets.QPushButton("Traces")
+        theme.set_button_icon(self.image_mode_button, "image")
+        theme.set_button_icon(self.trace_mode_button, "activity")
         self.mode_buttons = QtWidgets.QButtonGroup(self)  # only one can be checked
         for index, button in enumerate([self.image_mode_button, self.trace_mode_button]):
             button.setCheckable(True)
@@ -180,7 +184,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def build_menus(self):
         self.settings_menu = self.menuBar().addMenu("Settings")
-        self.settings_menu.addAction("App settings...", self.edit_app_settings)
+        self.settings_menu.addAction(
+            theme.icon("settings"), "App settings...", self.edit_app_settings
+        )
 
         self.camera_menu = self.menuBar().addMenu("Camera")
         camera_group = QtGui.QActionGroup(self)  # only one can be checked
@@ -194,7 +200,9 @@ class MainWindow(QtWidgets.QMainWindow):
             camera_group.addAction(action)
             self.camera_actions[name] = action
         self.camera_menu.addSeparator()
-        self.camera_menu.addAction("Camera settings...", self.edit_camera_settings)
+        self.camera_menu.addAction(
+            theme.icon("camera"), "Camera settings...", self.edit_camera_settings
+        )
 
     # ----- camera -----
 
