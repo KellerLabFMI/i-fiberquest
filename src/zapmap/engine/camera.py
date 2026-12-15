@@ -420,10 +420,10 @@ def turn_off_post_processing(cam):
 class Prime95B(Camera):
     """Photometrics Prime 95B through PyVCAM (package `pyvcam` 2.x from PyPI).
 
-    NOT YET WORKING ON HARDWARE: this was written from the PyVCAM documentation
-    and source on a computer without the camera. The first run on the rig
-    (15 December 2026) stopped with "Acquisition not active". To find the
-    cause run `uv run python -m zapmap.engine.camera_check` on the rig.
+    Tested on the rig (15 December 2026): live view with the internal trigger
+    works. Not tested on the camera yet: recording to disk, and everything
+    with the external trigger. If the camera misbehaves, run
+    `uv run python -m zapmap.engine.camera_check` on the rig.
 
     The default settings are the ones used in Teledyne Beacon on the rig
     (15 December 2026): port 0, speed 1 (100 MHz), gain 1 (HDR, 16 bit),
