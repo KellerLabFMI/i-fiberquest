@@ -96,11 +96,13 @@ Source: Prime 95B manual (2019 edition) and the PyVCAM 2.3.2 source. Nothing her
 - **Trigger.** "Edge Mode": each rising edge starts one frame, exposure time set in software. This is the mode for experiments. The manual does not give the minimum trigger pulse width or the trigger delay; measure them on the rig.
 - **Expose out.** With "Any Row" the signal is high while any row is exposing, which is exposure + rows x row time. Low means the sensor is dark, so this is the signal for placing laser pulses. The expose-out mode also changes when the camera accepts the next trigger.
 - **Frame metadata.** The camera can send a frame number and timestamps (about 20 us accurate) next to each image without changing pixels. zapmap turns this on and writes it to `<name>_frames.csv`.
-- **Processing that changes pixels.** Despeckle filters are on by factory default; PrimeEnhance (denoising) and PrimeLocate must be off for raw data. zapmap does not set these yet.
+- **Processing that changes pixels.** Despeckle filters are on by factory default; PrimeEnhance (denoising) and PrimeLocate also change the data. **Decided:** raw data only. zapmap switches every such feature off at each camera start, writes what it did to the `.pii` (`post_processing`), and refuses to start if one stays on. The factory per-pixel gain and offset correction cannot be switched off.
 - **Lost frames.** PyVCAM silently throws away the oldest frame when its buffer is full. zapmap uses a large buffer (up to 500 frames or about 1 GB) and counts every gap in the driver's frame count as dropped frames.
 - **Connection.** PCIe is the safer choice. On USB 3 the camera needs its own port with no hub.
 
-Open decisions from this are in section 11, points 13 to 18.
+**Decided by Leonardo, 15 December 2026:** 16-bit mode, with about 200 rows in experiments. All on-camera processing off. If a frame is lost during an experiment, continue and flag it. USB 3 for now, PCIe if needed. Expose out "Any Row", recorded as an aux channel.
+
+Still open: section 11, points 18 and 19.
 
 ## 4. Timing
 
@@ -318,11 +320,11 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
     *Note, 14 Dec 2026:* the environment is now managed with uv (packages from PyPI, no conda). PyVCAM 2.3.2 is on PyPI with Windows wheels for Python 3.9 to 3.14, so it installs with uv. It still needs the Photometrics PVCAM runtime installed on the computer.
 12. Meaning of the `S1` prefix in file names, and whether it is always `S1` here.
 
-13. Prime 95B bit depth against field of view: 16-bit with a band of about 250 to 500 rows (proposed), or 12-bit with more rows and less well depth. Can the bundle image fit in such a band?
-14. Expose-out mode "Any Row" (proposed) and whether Trigger Ready Out is also recorded as an aux channel.
-15. Despeckle filters: off for true raw data (proposed) or left at factory default and logged.
-16. What to do when a frame is lost during an experiment: go on and flag it (current behavior), or stop.
-17. Camera connection: PCIe (proposed) or USB 3.
+13. Decided: 16-bit, about 200 rows in experiments.
+14. Decided: expose out "Any Row", recorded as an aux channel. Open: record Trigger Ready Out too?
+15. Decided: all on-camera processing off.
+16. Decided: continue and flag it.
+17. Decided: USB 3 for now, PCIe if needed.
 18. Ask Teledyne: correct clear mode for the 95B (the manual contradicts itself), trigger pulse width, trigger delay and jitter.
 19. If the window crashes during an experiment, the acquisition process stops and closes the files (current behavior). Alternative: finish the planned frames without a window.
 

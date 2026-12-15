@@ -29,7 +29,7 @@ class Setting:
 
     name: str
     label: str
-    type: str  # "int", "float", "choice" or "bool"
+    type: str  # "int", "float", "choice", "bool", or "text" (read-only information)
     value: object
     minimum: object = None
     maximum: object = None
@@ -334,6 +334,47 @@ class SimulatedCamera(Camera):
         return np.clip(frame, 0, self.max_value).astype(np.uint16)
 
 
+def turn_off_post_processing(cam):
+    """Switch off every on-camera processing feature that changes pixel values.
+
+    cam: an open PyVCAM camera. The Prime 95B has despeckle filters (on by
+    factory default), PrimeEnhance denoising and PrimeLocate. The camera lists
+    its features in cam.post_processing_table as {feature name: {parameter
+    name: ...}}; each feature that can be switched has a parameter whose name
+    contains "ENABLED". Every such parameter is set to 0 and read back.
+
+    Returns (report, still_on):
+    report    one line of text for the .pii file, for example
+              "off: DESPECKLE BRIGHT HIGH, DENOISING; no switch found: X"
+    still_on  names of features that are still enabled after trying
+    """
+    switched_off = []
+    no_switch = []
+    still_on = []
+    for feature_name, parameters in cam.post_processing_table.items():
+        switches = [name for name in parameters if "ENABLED" in name.upper()]
+        if not switches:
+            no_switch.append(feature_name)
+            continue
+        for parameter_name in switches:
+            cam.set_post_processing_param(feature_name, parameter_name, 0)
+            if cam.get_post_processing_param(feature_name, parameter_name) != 0:
+                still_on.append(feature_name)
+        if feature_name not in still_on:
+            switched_off.append(feature_name)
+
+    parts = []
+    if switched_off:
+        parts.append("off: " + ", ".join(switched_off))
+    if still_on:
+        parts.append("STILL ON: " + ", ".join(still_on))
+    if no_switch:
+        parts.append("no switch found: " + ", ".join(no_switch))
+    if not parts:
+        parts.append("camera reports no processing features")
+    return "; ".join(parts), still_on
+
+
 class Prime95B(Camera):
     """Photometrics Prime 95B through PyVCAM (package `pyvcam` 2.x from PyPI).
 
@@ -344,6 +385,15 @@ class Prime95B(Camera):
     readout, so the frame rate follows from the exposure and the camera ROI.
     "Frame rate" is therefore shown read-only (the value the camera measured).
     External trigger: one frame per rising edge on the trigger input.
+
+    Fixed choices (decided 15 December 2026, see spec section 3.3):
+    - All on-camera processing (despeckle, PrimeEnhance, PrimeLocate) is switched
+      off at every start, so the saved frames are raw data. The camera refuses to
+      start if a feature stays on.
+    - Expose out is set to "Any Row": the signal is high while any row is
+      exposing, so low means the sensor is dark (the gap for laser pulses).
+    - 16-bit mode is the intended mode; check "Speed" and "Bit depth" in the
+      settings on the rig, because the index numbers were not confirmed.
     """
 
     model = "Photometrics Prime 95B"
@@ -375,6 +425,15 @@ class Prime95B(Camera):
         self._add_setting(Setting("speed", "Speed index", "int", 0, 0, 10))
         self._add_setting(Setting("gain", "Gain index", "int", 1, 1, 10))
         self._add_setting(Setting("bit_depth", "Bit depth", "int", 16, unit="bit", read_only=True))
+        # Information the camera reports at start. Shown in the form and written to the .pii.
+        for name, label in [
+            ("speed_name", "Speed"),
+            ("gain_name", "Gain"),
+            ("expose_out_mode", "Expose out"),
+            ("post_processing", "On-camera processing"),
+            ("readout_ms", "Readout time (ms)"),
+        ]:
+            self._add_setting(Setting(name, label, "text", "not read yet", read_only=True))
 
     def open(self):
         if self.is_open:
@@ -469,6 +528,38 @@ class Prime95B(Camera):
         cam.gain = self.get_setting("gain")
         self._settings["bit_depth"].value = int(cam.bit_depth)
         self.max_value = 2 ** int(cam.bit_depth) - 1
+        self._settings["speed_name"].value = str(cam.speed_name)
+        self._settings["gain_name"].value = str(cam.gain_name)
+
+        # Raw data only: switch off everything in the camera that changes pixel values.
+        # Done after port and speed, because the list of features can depend on them.
+        report, still_on = turn_off_post_processing(cam)
+        try:
+            # PrimeLocate (the camera sends only patches around bright spots).
+            if cam.check_param(self._constants.PARAM_CENTROIDS_ENABLED):
+                cam.set_param(self._constants.PARAM_CENTROIDS_ENABLED, False)
+                if cam.get_param(self._constants.PARAM_CENTROIDS_ENABLED):
+                    still_on.append("PrimeLocate")
+        except AttributeError:
+            pass  # this camera has no such feature
+        self._settings["post_processing"].value = report
+        if still_on:
+            raise RuntimeError(
+                "On-camera processing could not be switched off: "
+                + ", ".join(still_on)
+                + ". Not starting, because the frames would not be raw data."
+            )
+
+        # Expose out "Any Row": high while any row is exposing. Used in both trigger
+        # modes, because this mode also changes when the camera accepts the next trigger.
+        any_row = self._constants.EXPOSE_OUT_ANY_ROW
+        if any_row not in cam.exp_out_modes.values():
+            raise RuntimeError(
+                "The camera does not offer the expose out mode 'Any Row'. "
+                f"It offers: {list(cam.exp_out_modes)}."
+            )
+        cam.exp_out_mode = any_row
+        self._settings["expose_out_mode"].value = "Any Row"
 
         # ROI position and size are in sensor pixels; binning is applied on top.
         # reset_rois first: without it PyVCAM adds a second ROI on the second start
@@ -503,6 +594,11 @@ class Prime95B(Camera):
             reset_frame_counter=True,
         )
         self.is_acquiring = True
+        try:
+            # Reported by the camera in microseconds.
+            self._settings["readout_ms"].value = f"{cam.readout_time / 1000:.3f}"
+        except Exception:
+            self._settings["readout_ms"].value = "not reported"
 
     def stop(self):
         if self.is_acquiring:

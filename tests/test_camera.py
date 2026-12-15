@@ -163,3 +163,42 @@ def test_prime95b_without_driver_gives_clear_error():
             camera.open()
     else:
         pytest.skip("PyVCAM is installed here")
+
+
+class FakePyvcamCamera:
+    """Stands in for a PyVCAM camera: only the post-processing part."""
+
+    def __init__(self, stuck_feature=None):
+        self.post_processing_table = {
+            "DESPECKLE BRIGHT HIGH": {"ENABLED": {}, "THRESHOLD": {}},
+            "DENOISING": {"ENABLED": {}, "NO OF ITERATIONS": {}},
+            "SOMETHING ELSE": {"LEVEL": {}},
+        }
+        self.values = {("DESPECKLE BRIGHT HIGH", "ENABLED"): 1, ("DENOISING", "ENABLED"): 1}
+        self.stuck_feature = stuck_feature
+
+    def set_post_processing_param(self, feature, parameter, value):
+        if feature != self.stuck_feature:
+            self.values[(feature, parameter)] = value
+
+    def get_post_processing_param(self, feature, parameter):
+        return self.values[(feature, parameter)]
+
+
+def test_post_processing_is_switched_off_and_reported():
+    from zapmap.engine.camera import turn_off_post_processing
+
+    cam = FakePyvcamCamera()
+    report, still_on = turn_off_post_processing(cam)
+    assert still_on == []
+    assert cam.values[("DESPECKLE BRIGHT HIGH", "ENABLED")] == 0
+    assert cam.values[("DENOISING", "ENABLED")] == 0
+    assert report == "off: DESPECKLE BRIGHT HIGH, DENOISING; no switch found: SOMETHING ELSE"
+
+
+def test_post_processing_that_stays_on_is_named():
+    from zapmap.engine.camera import turn_off_post_processing
+
+    report, still_on = turn_off_post_processing(FakePyvcamCamera(stuck_feature="DENOISING"))
+    assert still_on == ["DENOISING"]
+    assert "STILL ON: DENOISING" in report
