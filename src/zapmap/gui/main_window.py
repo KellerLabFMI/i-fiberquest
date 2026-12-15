@@ -17,6 +17,7 @@ from zapmap.gui import theme
 from zapmap.gui.app_settings_dialog import AppSettingsDialog
 from zapmap.gui.camera_settings_dialog import CameraSettingsDialog
 from zapmap.gui.image_view import ImageView
+from zapmap.gui.path_label import PathLabel
 from zapmap.gui.trace_view import TraceView
 
 POLL_INTERVAL_MS = 30
@@ -105,9 +106,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.frames_dropped_label = QtWidgets.QLabel()
         self.frame_rate_label = QtWidgets.QLabel()
         self.disk_free_label = QtWidgets.QLabel()
-        # A read-only text box, so a long path does not make the panel wider.
-        self.save_folder_box = QtWidgets.QLineEdit()
-        self.save_folder_box.setReadOnly(True)
+        # Display only: the save folder is changed in Settings > App settings.
+        self.save_folder_label = PathLabel()
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
         theme.set_style_flag(self.error_label, "warning", True)
@@ -121,7 +121,7 @@ class MainWindow(QtWidgets.QMainWindow):
         status_form.addRow("Frame rate", self.frame_rate_label)
         status_form.addRow("Free disk space", self.disk_free_label)
         status_form.addRow(QtWidgets.QLabel("Save folder"))
-        status_form.addRow(self.save_folder_box)
+        status_form.addRow(self.save_folder_label)
         status_form.addRow(self.error_label)
 
         panel, layout = theme.make_side_panel()
@@ -343,8 +343,8 @@ class MainWindow(QtWidgets.QMainWindow):
         theme.set_style_flag(self.frames_dropped_label, "warning", dropped > 0)
         self.frame_rate_label.setText(f"{status['frame_rate_hz']:.1f} Hz")
         self.disk_free_label.setText(f"{status['disk_free_gb']:.1f} GB")
-        self.save_folder_box.setText(str(self.config.save_folder))
-        self.save_folder_box.setToolTip(str(self.config.save_folder))
+        if self.save_folder_label.full_text != str(self.config.save_folder):
+            self.save_folder_label.set_path(self.config.save_folder)
         self.error_label.setText(f"Error: {status['error']}" if status["error"] else "")
 
         self.live_button.setEnabled(not running)
