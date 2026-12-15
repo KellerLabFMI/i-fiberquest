@@ -167,6 +167,11 @@ QPushButton#stopButton:disabled {{
     background-color: {theme.button};
     color: {theme.text_dim};
 }}
+QPushButton#laserButton:checked {{
+    background-color: {theme.stop};
+    color: {theme.accent_text};
+    font-weight: bold;
+}}
 QLabel#stateLabel {{
     font-size: {theme.font_size_pt + 3}pt;
     font-weight: bold;

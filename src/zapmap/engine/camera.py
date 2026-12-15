@@ -33,7 +33,7 @@ class Setting:
 
     name: str
     label: str
-    type: str  # "int", "float", "choice", "bool", or "text" (read-only information)
+    type: str  # "int", "float", "choice", "bool", "string", or "text" (read-only information)
     value: object
     minimum: object = None
     maximum: object = None

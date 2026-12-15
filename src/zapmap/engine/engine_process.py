@@ -11,13 +11,14 @@ higher priority, so the display can lag, hang or crash without costing a frame.
     EngineProcess                         camera (real object)
       .camera    (RemoteCamera)   <---->  Recorder (real object)
       .recorder  (RemoteRecorder)  local    acquisition thread + writer thread
-                                 connection
+      .board     (RemoteBoard)   connection board (galvo mirrors, laser gate)
 
 The window sends short commands over a local connection and gets answers back.
 The remote objects have the same methods as Camera and Recorder, so the window
 code does not care where the work is done.
 
 If the window disappears while a recording is running, the acquisition process
+first switches the laser off and parks the mirrors, then
 goes on to the end of the recording. It starts a small "rescue window" (a
 program named by the window when it started the engine) that shows the progress
 and has a Stop button. Without a rescue window program, or when nothing is
@@ -45,6 +46,7 @@ import time
 from multiprocessing.connection import Client, Listener
 
 from zapmap.engine.camera import create_camera
+from zapmap.engine.daq import create_board
 from zapmap.engine.log import start_log_file
 from zapmap.engine.recording import Recorder, free_disk_gb
 
@@ -131,6 +133,7 @@ class EngineProcess:
 
         self.camera = RemoteCamera(self._link)
         self.recorder = RemoteRecorder(self._link, config)
+        self.board = RemoteBoard(self._link)
 
     def is_alive(self):
         return self._process.poll() is None
@@ -219,6 +222,41 @@ class RemoteRecorder:
         return status
 
 
+class RemoteBoard:
+    """Same methods as Board (engine/daq.py); the real board lives in the acquisition process."""
+
+    def __init__(self, link):
+        self._link = link
+
+    def configure(self, hardware):
+        """Close the board and open it again with these hardware settings."""
+        return self._link.call("engine", "configure_board", dict(hardware))
+
+    def go_to(self, x_v, y_v):
+        return self._link.call("board", "go_to", x_v, y_v)
+
+    def park(self):
+        return self._link.call("board", "park")
+
+    def start_waveform(self, kind, **parameters):
+        return self._link.call("board", "start_waveform", kind, **parameters)
+
+    def stop_waveform(self):
+        return self._link.call("board", "stop_waveform")
+
+    def waveform_path(self):
+        return self._link.call("board", "waveform_path")
+
+    def set_laser(self, on):
+        return self._link.call("board", "set_laser", bool(on))
+
+    def make_safe(self):
+        return self._link.call("board", "make_safe")
+
+    def status(self):
+        return self._link.call("board", "status")
+
+
 # --- the acquisition process -----------------------------------------------------
 
 
@@ -303,14 +341,30 @@ def main():
         return
     _send_answer(connection, "ok", None)
 
-    targets = {"camera": camera, "recorder": recorder}
+    # The board (mirrors, laser gate). A board that cannot be opened must not stop
+    # the camera: its error is kept and shown in the window.
+    board = create_board(config.hardware)
+    try:
+        board.open()
+    except Exception:
+        pass  # already logged; board.error says why
+    targets = {"camera": camera, "recorder": recorder, "board": board}
+
+    def configure_board(hardware):
+        """Close the board and open the one described by these settings."""
+        targets["board"].close()
+        targets["board"] = create_board(hardware)
+        targets["board"].open()
+
+    targets["engine"] = type("EngineCommands", (), {"configure_board": staticmethod(configure_board)})
     rescue_windows_started = 0
     try:
         while True:
             try:
                 command = connection.recv()
             except (EOFError, OSError):
-                # The window is gone.
+                # The window is gone. Nobody can see or stop the laser now.
+                targets["board"].make_safe()
                 if not (rescue_window_module and recorder.status()["recording"]):
                     break  # nothing is being recorded: close everything and end
                 # A recording is running: it goes on to its end. Show a small
@@ -340,7 +394,10 @@ def main():
             else:
                 _send_answer(connection, "ok", result)
     finally:
-        recorder.close()  # stops acquisition, closes the files and the camera
+        try:
+            targets["board"].close()  # laser off, mirrors parked
+        finally:
+            recorder.close()  # stops acquisition, closes the files and the camera
         listener.close()
 
 

@@ -23,6 +23,8 @@ _FILE_HEADER = """\
 # fiber_set_folder: where the named fiber sets (ROIs of a patch cable) are kept
 # fiber_set:      the fiber set that is loaded when the app starts
 # online_analysis: settings of the online analysis widgets, one block per widget
+# hardware:       NI board, galvo mirrors and laser gate (see engine/daq.py);
+#                 only values that differ from the defaults need to be here
 """
 
 
@@ -36,6 +38,9 @@ class Config:
     fiber_set: str = ""  # name of the fiber set in use; "" means none
     # Settings of the online analysis widgets: {widget name: {setting name: value}}.
     online_analysis: dict = field(default_factory=dict)
+    # Board, galvo and laser gate settings: {setting name: value}. Missing ones
+    # take the defaults of engine/daq.py.
+    hardware: dict = field(default_factory=dict)
 
 
 def _absolute(path_text):
@@ -65,6 +70,7 @@ def load_config(path=None):
         fiber_set_folder=_absolute(values.get("fiber_set_folder", "config/fiber_sets")),
         fiber_set=str(values.get("fiber_set") or ""),
         online_analysis=dict(values.get("online_analysis") or {}),
+        hardware=dict(values.get("hardware") or {}),
     )
 
 
@@ -81,6 +87,7 @@ def save_config(config, path=None):
         "fiber_set_folder": str(config.fiber_set_folder),
         "fiber_set": str(config.fiber_set),
         "online_analysis": config.online_analysis,
+        "hardware": config.hardware,
     }
     with open(path, "w", encoding="utf-8") as f:
         f.write(_FILE_HEADER)

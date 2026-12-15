@@ -64,6 +64,9 @@ class SettingsForm(QtWidgets.QWidget):
             widget = QtWidgets.QCheckBox()
             widget.setChecked(bool(setting.value))
 
+        elif setting.type == "string":
+            widget = QtWidgets.QLineEdit(str(setting.value))
+
         else:
             # Unknown type: show the value, but do not let the user edit it.
             widget = QtWidgets.QLabel(f"{setting.value}{unit_suffix}")
@@ -77,6 +80,8 @@ class SettingsForm(QtWidgets.QWidget):
             return widget.currentData()
         if isinstance(widget, QtWidgets.QCheckBox):
             return widget.isChecked()
+        if isinstance(widget, QtWidgets.QLineEdit):
+            return widget.text().strip()
         return None
 
     def changed_values(self):

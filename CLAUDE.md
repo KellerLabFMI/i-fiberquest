@@ -19,6 +19,7 @@ The full specification is in `docs/specification.md`. Read the relevant section 
 
 - `src/zapmap/engine/`: plain Python, **no Qt imports**. Must work from a script without the GUI.
   Modules: `camera`, `daq`, `laser`, `protocol`, `calibration`, `recording`, `traces`, `files`.
+  `daq` holds the board for the galvo mirrors and the laser gate; `waveforms` the standard galvo waveforms.
 - `src/zapmap/gui/`: PyQt6 + pyqtgraph. Only shows engine data and sends commands to the engine.
 - Every device (camera, board, laser) has one common interface plus a simulated version, so the code runs and is tested away from the rig.
 - The camera settings form is built from the settings list the camera module reports. A new camera needs no GUI change.

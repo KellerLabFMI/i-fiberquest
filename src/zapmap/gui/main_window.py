@@ -2,8 +2,8 @@
 
 Left panel (always there): Live, Experiment and Stop buttons, experiment
 length, and the status at the bottom.
-Right of it: Image mode or Trace mode, each with its own right panel.
-Menu bar: app settings, camera choice and camera settings.
+Right of it: Image mode, Scan mode or Trace mode, each with its own right panel.
+Menu bar: app settings, hardware settings, camera choice and camera settings.
 
 The window only shows what the engine reports and sends commands to it.
 """
@@ -13,16 +13,21 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from zapmap.engine import fiber_sets
 from zapmap.engine.camera import CAMERA_NAMES
 from zapmap.engine.config import save_config
+from zapmap.engine.daq import hardware_values
 from zapmap.engine.engine_process import EngineProcess
 from zapmap.gui import theme
 from zapmap.gui.app_settings_dialog import AppSettingsDialog
 from zapmap.gui.camera_settings_dialog import CameraSettingsDialog
+from zapmap.gui.hardware_settings_dialog import HardwareSettingsDialog
 from zapmap.gui.image_view import ImageView
 from zapmap.gui.online_analysis_dialog import OnlineAnalysisDialog
 from zapmap.gui.path_label import PathLabel
+from zapmap.gui.scan_view import ScanView
 from zapmap.gui.trace_view import TraceView
 
 POLL_INTERVAL_MS = 30
+# The board (mirrors, laser gate) is asked for its state every this many polls.
+BOARD_POLL_EVERY = 4
 # Program the acquisition process shows if this window disappears during an experiment.
 RESCUE_WINDOW_MODULE = "zapmap.gui.rescue_window"
 DEFAULT_EXPERIMENT_FRAMES = 15000
@@ -41,6 +46,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camera = engine.camera
         self.camera_name = camera_name
         self.recorder = engine.recorder
+        self.board = engine.board
+        self.board_status = None
+        self.poll_count = 0
         self.last_frame = None
         self.is_recording = False
         self.experiment_running = False  # an experiment we started and have not tidied up
@@ -48,6 +56,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.image_view = ImageView(config.fiber_set_folder)
         self.trace_view = TraceView()
+        self.scan_view = ScanView(self.board)
+        self.scan_view.hardware_settings_requested.connect(self.edit_hardware_settings)
         self.image_view.rois_changed.connect(self.on_rois_changed)
         # A color picked in trace mode goes to the image view, which owns the ROIs.
         self.trace_view.roi_color_picked.connect(self.image_view.set_roi_color)
@@ -82,6 +92,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_duration_label()
         self.update_status()
 
+        self.update_board_status()
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.poll_engine)
         self.timer.start(POLL_INTERVAL_MS)
@@ -144,6 +155,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.disk_free_label = QtWidgets.QLabel()
         # Display only: the save folder is changed in Settings > App settings.
         self.save_folder_label = PathLabel()
+        # The laser state is always visible here, in every mode.
+        self.laser_label = QtWidgets.QLabel("off")
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
         theme.set_style_flag(self.error_label, "warning", True)
@@ -157,6 +170,7 @@ class MainWindow(QtWidgets.QMainWindow):
         status_form.addRow("Frame rate", self.frame_rate_label)
         status_form.addRow("Free disk space", self.disk_free_label)
         status_form.addRow("Save folder", self.save_folder_label)
+        status_form.addRow("Laser gate", self.laser_label)
         status_form.addRow(self.error_label)
 
         panel, layout = theme.make_side_panel()
@@ -169,13 +183,16 @@ class MainWindow(QtWidgets.QMainWindow):
         return panel
 
     def build_mode_area(self):
-        """Image / Traces switch on top, the chosen view underneath."""
+        """Image / Scan / Traces switch on top, the chosen view underneath."""
         self.image_mode_button = QtWidgets.QPushButton("Image")
+        self.scan_mode_button = QtWidgets.QPushButton("Scan")
         self.trace_mode_button = QtWidgets.QPushButton("Traces")
         theme.set_button_icon(self.image_mode_button, "image")
+        theme.set_button_icon(self.scan_mode_button, "crosshair")
         theme.set_button_icon(self.trace_mode_button, "activity")
         self.mode_buttons = QtWidgets.QButtonGroup(self)  # only one can be checked
-        for index, button in enumerate([self.image_mode_button, self.trace_mode_button]):
+        mode_buttons = [self.image_mode_button, self.scan_mode_button, self.trace_mode_button]
+        for index, button in enumerate(mode_buttons):
             button.setCheckable(True)
             button.setMinimumWidth(120)
             self.mode_buttons.addButton(button, index)
@@ -183,14 +200,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.mode_stack = QtWidgets.QStackedWidget()
         self.mode_stack.addWidget(self.image_view)
+        self.mode_stack.addWidget(self.scan_view)
         self.mode_stack.addWidget(self.trace_view)
         self.mode_buttons.idClicked.connect(self.mode_stack.setCurrentIndex)
         # The "no ROIs" notice in trace mode has a button that leads to image mode.
         self.trace_view.image_mode_requested.connect(self.image_mode_button.click)
 
         switch_row = QtWidgets.QHBoxLayout()
-        switch_row.addWidget(self.image_mode_button)
-        switch_row.addWidget(self.trace_mode_button)
+        for button in mode_buttons:
+            switch_row.addWidget(button)
         switch_row.addStretch()
 
         area = QtWidgets.QWidget()
@@ -208,6 +226,9 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.settings_menu.addAction(
             theme.icon("activity"), "Online analysis...", self.edit_online_analysis
+        )
+        self.settings_menu.addAction(
+            theme.icon("crosshair"), "Hardware...", self.edit_hardware_settings
         )
 
         self.camera_menu = self.menuBar().addMenu("Camera")
@@ -247,6 +268,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camera = new_engine.camera
         self.camera_name = new_name
         self.recorder = new_engine.recorder
+        self.board = new_engine.board
+        self.scan_view.set_board(self.board)
         self.last_frame = None
         self.image_view.set_saturation_level(self.camera.max_value)
         self.update_camera_offset()
@@ -322,6 +345,26 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "App settings", str(error))
         self.update_status()
 
+    def edit_hardware_settings(self):
+        """Board, galvo and laser gate settings, kept in the configuration file."""
+        dialog = HardwareSettingsDialog(self.config.hardware, self)
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return
+        changed = dialog.changed_values()
+        if not changed:
+            return
+        self.config.hardware.update(changed)
+        try:
+            save_config(self.config)
+        except OSError as error:
+            QtWidgets.QMessageBox.warning(self, "Hardware settings", str(error))
+        try:
+            # Closes the board (laser off, mirrors parked) and opens it with the new settings.
+            self.board.configure(hardware_values(self.config.hardware))
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "Hardware settings", str(error))
+        self.update_board_status()
+
     def edit_online_analysis(self):
         """Settings of the online analysis widgets, kept in the configuration file."""
         widgets = self.trace_view.bottom_widgets
@@ -389,8 +432,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_status()
 
     def stop(self):
+        """Stop everything: laser gate off, mirrors parked, camera stopped."""
         self.experiment_running = False
-        self.recorder.stop()
+        try:
+            self.board.make_safe()  # first, so the laser is off as early as possible
+        finally:
+            self.recorder.stop()
+        self.update_board_status()
         self.update_status()
 
     def stack_id_number(self):
@@ -440,13 +488,27 @@ class MainWindow(QtWidgets.QMainWindow):
             # The camera maximum can change with the camera mode (12 or 16 bit).
             self.image_view.set_saturation_level(self.camera.max_value)
             self.image_view.show_frame(frame)
+            if self.mode_stack.currentWidget() is self.scan_view:
+                levels = (self.image_view.min_spin.value(), self.image_view.max_spin.value())
+                self.scan_view.show_frame(frame, levels)
 
         # The trace buffers fill in both modes.
         frame_numbers, values = self.recorder.new_trace_samples()
         self.trace_view.add_samples(frame_numbers, values)
         self.trace_view.add_stim_events(self.recorder.new_stim_events())
 
+        self.poll_count += 1
+        if self.poll_count % BOARD_POLL_EVERY == 0:
+            self.update_board_status()
         self.update_status()
+
+    def update_board_status(self):
+        """Show what the board reports: in scan mode, and the laser state in the left panel."""
+        self.board_status = self.board.status()
+        self.scan_view.show_status(self.board_status)
+        laser_on = self.board_status["laser_on"]
+        self.laser_label.setText("ON" if laser_on else "off")
+        theme.set_style_flag(self.laser_label, "warning", laser_on)
 
     def update_status(self):
         status = self.recorder.status()
@@ -485,7 +547,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.live_button.setEnabled(not running)
         self.experiment_button.setEnabled(not recording)
-        self.stop_button.setEnabled(running or recording)
+        board = self.board_status or {"scanning": False, "laser_on": False}
+        self.stop_button.setEnabled(running or recording or board["scanning"] or board["laser_on"])
         self.frames_spin.setEnabled(not recording)
         self.settings_menu.setEnabled(not recording)
         self.camera_menu.setEnabled(not recording)

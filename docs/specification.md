@@ -308,6 +308,15 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 - All colors and style values are in `gui/theme.py`; changing `ACTIVE_THEME` there changes the whole GUI.
 - The live traces show raw counts only. dF/F was removed from the live view (decided 15 Dec 2026). It is planned for the trigger-aligned traces; its baseline is open point 10.
 
+### 8.7 Scan mode and hardware settings (Decided, 15 December 2026; simulated board only, not tested on the rig)
+
+- Hardware settings (Settings > Hardware, block `hardware` in `config/zapmap.yaml`): board (simulated or NI), NI device name (Dev1), galvo X and Y outputs (ao0, ao1), galvo scale in V/° (0.5 assumed, the jumper has to be checked), voltage limit per axis (± 5 V to start), park position, waveform output rate, fastest waveform allowed, laser gate line (empty to start: no gate). Camera trigger, expose-out and aux channels will be added to this page when the code that uses them exists.
+- The board lives in the acquisition process next to the camera (`engine/daq.py`, `Board` with `NiBoard` and `SimulatedBoard`). A board that cannot be opened does not stop the camera; the reason is shown in scan mode.
+- Scan mode (between Image and Traces): the live image, "Go to" X and Y in volts, Park, and standard waveforms (sine, triangle, step between two points, circle, raster; `engine/waveforms.py`) with frequency, amplitude and offset. A waveform is played by the board's own sample clock and repeated by the board. A small plot shows the limits, the waveform and the mirror position.
+- Limits are checked in the engine before anything is sent: a position or waveform outside the galvo limits, or faster than the fastest waveform allowed, is refused.
+- Laser gate: off unless the "Laser gate" button in scan mode is pressed. Its state is always shown in the Status box. Stop in the left panel, closing the app, the window disappearing, new hardware settings and any board error switch the gate off, stop the waveform and park the mirrors (`Board.make_safe`).
+- Not built yet: galvo calibration against the camera, aiming at fiber ROIs, laser power, camera triggers and aux recording by the board, protocols.
+
 ## 9. Safety and reliability
 
 - Laser off when a recording stops, when the program closes, and when an error occurs

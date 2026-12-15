@@ -150,3 +150,33 @@ def test_without_rescue_window_the_recording_is_closed_cleanly(tmp_path):
     movie = files.read_pid(data / "S1-T1.pid")
     assert 50 < movie.shape[0] < 300  # stopped early, but only whole frames
     assert f"frames_saved = {movie.shape[0]}" in pii.read_text()
+
+
+def test_board_commands_cross_the_process(engine):
+    board = engine.board
+    status = board.status()
+    assert status["open"] and status["board"] == "Simulated board" and not status["laser_on"]
+    board.go_to(1.0, -1.0)
+    assert (board.status()["x_v"], board.status()["y_v"]) == (1.0, -1.0)
+    with pytest.raises(ValueError, match="limit"):
+        board.go_to(9.0, 0)
+    board.start_waveform("circle", frequency_hz=20, x_amplitude_v=1, y_amplitude_v=1)
+    assert board.status()["scanning"]
+    x, y = board.waveform_path()
+    assert len(x) == len(y) == 500
+
+    # New settings: the board is closed and opened again with them.
+    board.configure({"board": "simulated", "laser_gate_line": "port1/line0", "galvo_x_limit_v": 2.0})
+    status = board.status()
+    assert not status["scanning"] and status["x_limit_v"] == 2.0 and status["has_laser_gate"]
+    board.set_laser(True)
+    assert board.status()["laser_on"]
+    board.make_safe()
+    assert not board.status()["laser_on"]
+
+    # A board that cannot be opened reports why and leaves the camera alone.
+    with pytest.raises(RuntimeError):
+        board.configure({"board": "ni", "device": "NoSuchDevice"})
+    status = board.status()
+    assert not status["open"] and status["error"]
+    assert engine.camera.get_setting("frame_rate_hz") == 100
