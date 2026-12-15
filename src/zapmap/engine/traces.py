@@ -15,6 +15,21 @@ class Roi:
     radius: float
     is_background: bool = False
     color: str = ""  # display color such as "#4dd0e1"; "" lets the display choose
+    # Fixed number of this ROI within its set. The name can be changed, the number
+    # stays. 0 means "no number yet" (see number_rois).
+    number: int = 0
+
+
+def number_rois(rois):
+    """Give every ROI that has no number yet the smallest number that is still free."""
+    used = {roi.number for roi in rois if roi.number > 0}
+    for roi in rois:
+        if roi.number <= 0:
+            roi.number = 1
+            while roi.number in used:
+                roi.number += 1
+            used.add(roi.number)
+    return rois
 
 
 # Masks already built, so the same circle is not recomputed for every frame.

@@ -108,19 +108,20 @@ def test_stack_name():
 
 def test_rois_round_trip(tmp_path):
     rois = [
-        Roi("fiber 1", 10.5, 20.25, 8.0, color="#4dd0e1"),
-        Roi("background, far", 100.0, 5.0, 12.5, is_background=True),
+        Roi("fiber 1", 10.5, 20.25, 8.0, color="#4dd0e1", number=3),
+        Roi("background, far", 100.0, 5.0, 12.5, is_background=True, number=1),
     ]
     path = tmp_path / "rois.csv"
     files.save_rois(path, rois)
     assert files.load_rois(path) == rois
-    assert path.read_text().splitlines()[0] == "name,x,y,radius,is_background,color"
+    assert path.read_text().splitlines()[0] == "name,x,y,radius,is_background,color,number"
 
 
 def test_roi_file_without_color_column_still_loads(tmp_path):
     path = tmp_path / "old_rois.csv"
     path.write_text("name,x,y,radius,is_background\nfiber1,10,20,8,0\n")
-    assert files.load_rois(path) == [Roi("fiber1", 10.0, 20.0, 8.0)]
+    # No number column either: numbered in file order.
+    assert files.load_rois(path) == [Roi("fiber1", 10.0, 20.0, 8.0, number=1)]
 
 
 def test_trace_writer(tmp_path):

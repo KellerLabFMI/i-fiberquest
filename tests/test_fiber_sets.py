@@ -3,7 +3,10 @@ import pytest
 from zapmap.engine import fiber_sets
 from zapmap.engine.traces import Roi
 
-ROIS = [Roi("fiber1", 10, 20, 5, color="#ff0000"), Roi("background", 50, 60, 8, is_background=True)]
+ROIS = [
+    Roi("fiber1", 10, 20, 5, color="#ff0000", number=1),
+    Roi("background", 50, 60, 8, is_background=True, number=2),
+]
 
 
 def test_save_list_and_load(tmp_path):

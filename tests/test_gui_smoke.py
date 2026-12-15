@@ -76,7 +76,7 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         # Renaming changes the list, the label on the image and the trace legend.
         image_view.rename_circle(image_view.circles[0], "left")
         assert image_view.roi_list.row_name(0) == "left"
-        assert image_view.circles[0].label.toPlainText() == "left"
+        assert image_view.circles[0].label.toPlainText() == "1 left"  # number and name
         assert trace_view.roi_names == ["left", "fiber2", "background"]
         assert trace_view.curves[0].name() == "left"
 

@@ -190,6 +190,7 @@ class TraceView(QtWidgets.QWidget):
             self.roi_names,
             self.roi_colors,
             [name not in self.hidden_names for name in self.roi_names],
+            numbers=[roi.number for roi in rois],
         )
 
         self.frame_numbers = np.zeros(0, dtype=np.int64)

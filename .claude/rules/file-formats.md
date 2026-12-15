@@ -52,8 +52,9 @@ Copy the exact layout from a lab example file before writing the writer.
 
 ## Minimal version files (Proposed, see spec section 5.3)
 
-- `<name>_rois.csv`: the ROI set used for the recording. Header `name,x,y,radius,is_background,color`. x is the centre column and y the centre row, in pixels of the saved frame. `color` is the display color (for example `#4dd0e1`); files without this column still load.
+- `<name>_rois.csv`: the ROI set used for the recording. Header `name,x,y,radius,is_background,color,number`. `number` is the fixed number of the ROI in its fiber set (the name can change, the number does not); files without this column are numbered 1, 2, ... in file order. x is the centre column and y the centre row, in pixels of the saved frame. `color` is the display color (for example `#4dd0e1`); files without this column still load.
 - `<name>_traces.csv`: raw mean of each ROI for every saved frame. Header `frame` then the ROI names. The frame column counts from 1 and is the position in the `.pid`.
-- The `.pii` also holds `trigger_mode` (`internal` or `external`).
+- The `.pii` also holds `trigger_mode` (`internal` or `external`) and `fiber_set` (name of the fiber set in use, with "(changed, not saved)" added if the ROIs differed from the saved set; empty if none).
+- Fiber sets (not recording files): one `<set name>.csv` per set in the fiber set folder (`fiber_set_folder` in `config/zapmap.yaml`, default `config/fiber_sets`), same format as `_rois.csv`. Older versions and deleted sets are moved to its `history` subfolder with date and time in the file name.
 - StackID: a local counter file for now. Its path and the save folder are in `config/zapmap.yaml` and can be changed from the app.
 - `<name>_frames.csv` (Proposed): one line per saved frame. Header `frame,computer_time_s,camera_frame_number,camera_time_s`. `frame` is the position in the `.pid`. `camera_frame_number` is the camera's own count; a jump means the camera or its driver lost frames. `camera_time_s` is the start of exposure on the camera clock (Prime 95B frame metadata), empty if not reported. Camera timestamps are never written into the pixels.

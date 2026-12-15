@@ -14,7 +14,7 @@ from PyQt6 import QtCore, QtWidgets
 from zapmap.engine import fiber_sets
 from zapmap.engine.config import Config
 from zapmap.engine.files import load_rois, save_rois
-from zapmap.engine.traces import Roi
+from zapmap.engine.traces import Roi, number_rois
 from zapmap.gui import theme
 from zapmap.gui.roi_list import RoiList
 
@@ -41,7 +41,7 @@ class ImageView(QtWidgets.QWidget):
         self.drag_start = {}
         self.moving_all = False
         # One pg.CircleROI per ROI, in the same order as the rows of the list.
-        # Each circle has .roi_name, .roi_color, .is_background and .label (the text
+        # Each circle has .roi_number, .roi_name, .roi_color, .is_background and .label (the text
         # on the image).
         self.circles = []
         self.selected_circle = None
@@ -112,7 +112,8 @@ class ImageView(QtWidgets.QWidget):
         contrast_layout.addWidget(self.saturation_label, 4, 0, 1, 3)
 
         # ROI list and buttons
-        self.roi_list = RoiList()
+        self.roi_list = RoiList(editable_names=True)
+        self.roi_list.name_edited.connect(self.on_name_edited)
         self.roi_list.currentRowChanged.connect(self.on_list_row_changed)
         self.roi_list.color_picked.connect(self.set_roi_color)
         self.add_button = QtWidgets.QPushButton("Add")
@@ -266,6 +267,7 @@ class ImageView(QtWidgets.QWidget):
                     radius=float(radius),
                     is_background=circle.is_background,
                     color=circle.roi_color,
+                    number=circle.roi_number,
                 )
             )
         return rois
@@ -276,7 +278,7 @@ class ImageView(QtWidgets.QWidget):
             self.image_plot.removeItem(circle)
         self.circles = []
         self.selected_circle = None
-        for roi in rois:
+        for roi in number_rois(list(rois)):
             self.add_circle(roi)
         self.refresh_list()
         self.rois_changed.emit()
@@ -285,6 +287,7 @@ class ImageView(QtWidgets.QWidget):
         top_left = (roi.x - roi.radius, roi.y - roi.radius)
         size = (2 * roi.radius, 2 * roi.radius)
         circle = pg.CircleROI(top_left, size)
+        circle.roi_number = roi.number
         circle.roi_name = roi.name
         circle.is_background = roi.is_background
         circle.roi_color = roi.color or self.default_color(roi.is_background)
@@ -296,7 +299,7 @@ class ImageView(QtWidgets.QWidget):
         circle.sigRegionChanged.connect(self.on_circle_dragged)
         circle.sigRegionChangeFinished.connect(self.on_circle_moved)
 
-        circle.label = pg.TextItem(roi.name, color=circle.roi_color, anchor=(0, 1))
+        circle.label = pg.TextItem(self.label_text(circle), color=circle.roi_color, anchor=(0, 1))
         circle.label.setParentItem(circle)
 
         self.image_plot.addItem(circle)
@@ -309,6 +312,7 @@ class ImageView(QtWidgets.QWidget):
         self.roi_list.set_rows(
             [circle.roi_name for circle in self.circles],
             [circle.roi_color for circle in self.circles],
+            numbers=[circle.roi_number for circle in self.circles],
         )
         if self.selected_circle is None:
             self.roi_list.setCurrentRow(-1)
@@ -355,15 +359,30 @@ class ImageView(QtWidgets.QWidget):
     def roi_names(self):
         return [circle.roi_name for circle in self.circles]
 
-    def next_fiber_name(self):
+    def label_text(self, circle):
+        """Text next to a circle on the image: its number and its name."""
+        return f"{circle.roi_number} {circle.roi_name}"
+
+    def next_number(self):
+        """The smallest ROI number that is not in use."""
+        used = {circle.roi_number for circle in self.circles}
         number = 1
+        while number in used:
+            number += 1
+        return number
+
+    def next_fiber_name(self, number):
+        """Name of a new ROI: "fiber" plus its number, or the next free one."""
         while f"fiber{number}" in self.roi_names():
             number += 1
         return f"fiber{number}"
 
     def add_fiber_roi(self):
         x, y = self.image_centre()
-        roi = Roi(name=self.next_fiber_name(), x=x, y=y, radius=DEFAULT_RADIUS)
+        number = self.next_number()
+        roi = Roi(
+            name=self.next_fiber_name(number), x=x, y=y, radius=DEFAULT_RADIUS, number=number
+        )
         circle = self.add_circle(roi)
         self.refresh_list()
         self.select_circle(circle)
@@ -377,20 +396,30 @@ class ImageView(QtWidgets.QWidget):
                 )
                 return
         x, y = self.image_centre()
-        roi = Roi(name=BACKGROUND_NAME, x=x, y=y, radius=DEFAULT_RADIUS, is_background=True)
+        roi = Roi(
+            name=BACKGROUND_NAME,
+            x=x,
+            y=y,
+            radius=DEFAULT_RADIUS,
+            is_background=True,
+            number=self.next_number(),
+        )
         circle = self.add_circle(roi)
         self.refresh_list()
         self.select_circle(circle)
         self.rois_changed.emit()
 
     def rename_selected(self):
-        if self.selected_circle is None:
+        """Open the name of the selected ROI for typing, in its row of the list."""
+        if self.selected_circle is None or self.locked:
             return
-        new_name, ok = QtWidgets.QInputDialog.getText(
-            self, "Rename ROI", "New name:", text=self.selected_circle.roi_name
-        )
-        if ok:
-            self.rename_circle(self.selected_circle, new_name.strip())
+        self.roi_list.start_editing_name(self.circles.index(self.selected_circle))
+
+    def on_name_edited(self, row, new_name):
+        circle = self.circles[row]
+        self.rename_circle(circle, new_name)
+        # If the name was refused, the row shows the old name again.
+        self.roi_list.set_row_name(row, circle.roi_name)
 
     def rename_circle(self, circle, new_name):
         if new_name == circle.roi_name:
@@ -401,7 +430,7 @@ class ImageView(QtWidgets.QWidget):
             )
             return
         circle.roi_name = new_name
-        circle.label.setText(new_name)
+        circle.label.setText(self.label_text(circle))
         self.roi_list.set_row_name(self.circles.index(circle), new_name)
         self.rois_changed.emit()
 
@@ -420,6 +449,8 @@ class ImageView(QtWidgets.QWidget):
 
     def on_circle_clicked(self, circle, event):
         self.select_circle(circle)
+        if event.double():
+            self.rename_selected()  # a double click on a circle renames it
 
     def on_circle_moved(self, circle):
         self.rois_changed.emit()
@@ -444,6 +475,7 @@ class ImageView(QtWidgets.QWidget):
         self.locked = locked
         for circle in self.circles:
             self.apply_lock(circle)
+        self.roi_list.editable_names = not locked
         self.add_button.setEnabled(not locked)
         self.add_background_button.setEnabled(not locked)
         self.rename_button.setEnabled(not locked)

@@ -50,7 +50,7 @@ from pathlib import Path
 import numpy as np
 
 from zapmap.engine import files
-from zapmap.engine.traces import roi_means
+from zapmap.engine.traces import number_rois, roi_means
 
 log = logging.getLogger("zapmap.recording")
 
@@ -210,7 +210,7 @@ class Recorder:
             raise RuntimeError("A recording is already running.")
         if n_frames is not None and n_frames < 1:
             raise ValueError("The number of frames to record must be at least 1.")
-        rois = list(rois)
+        rois = number_rois(list(rois))  # ROIs without a number get one, for the ROI file
         save_folder = Path(self.config.save_folder)
 
         try:
