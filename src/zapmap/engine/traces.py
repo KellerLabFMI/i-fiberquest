@@ -14,6 +14,7 @@ class Roi:
     y: float  # centre row
     radius: float
     is_background: bool = False
+    color: str = ""  # display color such as "#4dd0e1"; "" lets the display choose
 
 
 # Masks already built, so the same circle is not recomputed for every frame.

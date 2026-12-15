@@ -75,7 +75,7 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
 
         # Renaming changes the list, the label on the image and the trace legend.
         image_view.rename_circle(image_view.circles[0], "left")
-        assert image_view.roi_list.item(0).text() == "left"
+        assert image_view.roi_list.row_name(0) == "left"
         assert image_view.circles[0].label.toPlainText() == "left"
         assert trace_view.roi_names == ["left", "fiber2", "background"]
         assert trace_view.curves[0].name() == "left"
@@ -127,6 +127,23 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
 
         window.image_mode_button.click()
         assert window.mode_stack.currentWidget() is image_view
+
+        # ROI colors: set in image mode, the trace has the same color and keeps its samples.
+        trace_view = window.trace_view
+        samples_before = len(trace_view.frame_numbers)
+        image_view.set_roi_color(0, "#ff0000")
+        assert image_view.get_rois()[0].color == "#ff0000"
+        assert trace_view.curves[0].opts["pen"].color().name() == "#ff0000"
+        assert len(trace_view.frame_numbers) >= samples_before
+        # A color picked in trace mode goes back to the image.
+        trace_view.roi_color_picked.emit(1, "#00ff00")
+        assert image_view.circles[1].roi_color == "#00ff00"
+        # The eye button hides only the drawing of a trace.
+        trace_view.roi_list.eye_buttons[0].setChecked(False)
+        assert not trace_view.curves[0].isVisible()
+        assert trace_view.curves[1].isVisible()
+        trace_view.roi_list.eye_buttons[0].setChecked(True)
+        assert trace_view.curves[0].isVisible()
     finally:
         window.close()
         process_events_for(app, 0.1)

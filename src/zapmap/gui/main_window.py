@@ -47,6 +47,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image_view = ImageView()
         self.trace_view = TraceView()
         self.image_view.rois_changed.connect(self.on_rois_changed)
+        # A color picked in trace mode goes to the image view, which owns the ROIs.
+        self.trace_view.roi_color_picked.connect(self.image_view.set_roi_color)
+        self.image_view.roi_colors_changed.connect(self.on_roi_colors_changed)
 
         spacing = theme.ACTIVE_THEME.spacing_px
         central = QtWidgets.QWidget()
@@ -275,6 +278,10 @@ class MainWindow(QtWidgets.QMainWindow):
         rois = self.image_view.get_rois()
         self.recorder.set_rois(rois)
         self.trace_view.set_rois(rois)
+
+    def on_roi_colors_changed(self):
+        # Only the colors changed: nothing is recomputed and no trace is reset.
+        self.trace_view.set_roi_colors([roi.color for roi in self.image_view.get_rois()])
 
     def start_live(self):
         self.planned_frames = None

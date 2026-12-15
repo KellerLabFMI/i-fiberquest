@@ -132,20 +132,25 @@ def write_pii(path, settings, n_frames, camera_model, trigger_mode="internal"):
 
 # --- ROI text file -----------------------------------------------------------
 
-_ROI_COLUMNS = ["name", "x", "y", "radius", "is_background"]
+_ROI_COLUMNS = ["name", "x", "y", "radius", "is_background", "color"]
 
 
 def save_rois(path, rois):
-    """Write ROIs as a CSV text file with the header name,x,y,radius,is_background."""
+    """Write ROIs as a CSV text file with the header name,x,y,radius,is_background,color."""
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(_ROI_COLUMNS)
         for roi in rois:
-            writer.writerow([roi.name, roi.x, roi.y, roi.radius, int(roi.is_background)])
+            writer.writerow(
+                [roi.name, roi.x, roi.y, roi.radius, int(roi.is_background), roi.color]
+            )
 
 
 def load_rois(path):
-    """Read a file written by save_rois. Returns a list of Roi."""
+    """Read a file written by save_rois. Returns a list of Roi.
+
+    Older files have no color column; those ROIs get the color "".
+    """
     rois = []
     with open(path, "r", newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
@@ -156,6 +161,7 @@ def load_rois(path):
                     y=float(row["y"]),
                     radius=float(row["radius"]),
                     is_background=row["is_background"].strip().lower() in ("1", "true"),
+                    color=(row.get("color") or "").strip(),
                 )
             )
     return rois

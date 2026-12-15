@@ -12,6 +12,7 @@ from PyQt6 import QtCore, QtWidgets
 from zapmap.engine.traces import dff
 from zapmap.gui import theme
 from zapmap.gui.bottom_widgets import BOTTOM_WIDGET_TYPES
+from zapmap.gui.roi_list import RoiList
 
 # How many samples are kept. The number shown is chosen in the right panel.
 BUFFER_LENGTH = 20000
@@ -21,10 +22,15 @@ DEFAULT_SAMPLES_SHOWN = 1000
 class TraceView(QtWidgets.QWidget):
     # Sent when the user asks to go to image mode to draw ROIs.
     image_mode_requested = QtCore.pyqtSignal()
+    # Sent when the user picks a new color for an ROI here: row, color.
+    # The ROI itself belongs to the image view, which then tells everyone.
+    roi_color_picked = QtCore.pyqtSignal(int, str)
 
     def __init__(self):
         super().__init__()
         self.roi_names = []
+        self.roi_colors = []
+        self.hidden_names = set()  # ROIs whose trace is not drawn (display only)
         self.curves = []
         self.frame_numbers = np.zeros(0, dtype=np.int64)
         self.values = np.zeros((0, 0), dtype=np.float64)
@@ -32,7 +38,6 @@ class TraceView(QtWidgets.QWidget):
         # Big plot
         self.plot = pg.PlotWidget()
         self.plot.setLabel("bottom", "Frame")
-        self.plot.addLegend(offset=(10, 10))
         self.plot.showGrid(x=True, y=True, alpha=0.2)
 
         # Bottom panel: one widget of each kind, shown one at a time
@@ -125,10 +130,18 @@ class TraceView(QtWidgets.QWidget):
         y_form.addRow("Minimum", self.y_min_spin)
         y_form.addRow("Maximum", self.y_max_spin)
 
+        # ROIs: for display only. Color and show/hide; ROIs are made in image mode.
+        self.roi_list = RoiList(with_visibility=True)
+        self.roi_list.color_picked.connect(self.roi_color_picked.emit)
+        self.roi_list.visibility_toggled.connect(self.on_visibility_toggled)
+        roi_box = QtWidgets.QGroupBox("ROIs")
+        roi_layout = QtWidgets.QVBoxLayout(roi_box)
+        roi_layout.addWidget(self.roi_list)
+
         panel, layout = theme.make_side_panel()
         layout.addWidget(display_box)
         layout.addWidget(y_box)
-        layout.addStretch()
+        layout.addWidget(roi_box, stretch=1)
         return panel
 
     # ----- data -----
@@ -139,17 +152,21 @@ class TraceView(QtWidgets.QWidget):
             self.plot.removeItem(curve)
         self.curves = []
         self.roi_names = [roi.name for roi in rois]
+        self.roi_colors = [roi.color or theme.trace_color(index) for index, roi in enumerate(rois)]
+        self.roi_is_background = [roi.is_background for roi in rois]
+        self.hidden_names = self.hidden_names & set(self.roi_names)  # forget deleted ROIs
 
         for index, roi in enumerate(rois):
-            if roi.is_background:
-                pen = pg.mkPen(
-                    theme.ACTIVE_THEME.background_roi, style=QtCore.Qt.PenStyle.DashLine
-                )
-            else:
-                pen = pg.mkPen(theme.trace_color(index), width=1)
             # Thin lines without smoothing: thick or smoothed lines take pyqtgraph so
             # long to draw that the display, and the simulated camera, slow down.
-            self.curves.append(self.plot.plot(pen=pen, name=roi.name, antialias=False))
+            curve = self.plot.plot(pen=self.trace_pen(index), name=roi.name, antialias=False)
+            curve.setVisible(roi.name not in self.hidden_names)
+            self.curves.append(curve)
+        self.roi_list.set_rows(
+            self.roi_names,
+            self.roi_colors,
+            [name not in self.hidden_names for name in self.roi_names],
+        )
 
         self.frame_numbers = np.zeros(0, dtype=np.int64)
         self.values = np.zeros((0, len(rois)), dtype=np.float64)
@@ -157,6 +174,29 @@ class TraceView(QtWidgets.QWidget):
             widget.reset(self.roi_names)
         # The notice if there are no ROIs, the plot otherwise.
         self.plot_stack.setCurrentIndex(1 if rois else 0)
+        self.redraw()
+
+    def trace_pen(self, index):
+        """Pen of one trace: the color of its ROI; the background ROI is dashed."""
+        if self.roi_is_background[index]:
+            return pg.mkPen(self.roi_colors[index], style=QtCore.Qt.PenStyle.DashLine)
+        return pg.mkPen(self.roi_colors[index], width=1)
+
+    def set_roi_colors(self, colors):
+        """New colors for the same ROIs. The traces drawn so far are kept."""
+        self.roi_colors = list(colors)
+        for index, curve in enumerate(self.curves):
+            curve.setPen(self.trace_pen(index))
+            self.roi_list.set_row_color(index, self.roi_colors[index])
+
+    def on_visibility_toggled(self, row, visible):
+        """Show or hide one trace. The ROI is still measured and saved."""
+        name = self.roi_names[row]
+        if visible:
+            self.hidden_names.discard(name)
+        else:
+            self.hidden_names.add(name)
+        self.curves[row].setVisible(visible)
         self.redraw()
 
     def add_samples(self, frame_numbers, values):
@@ -203,13 +243,13 @@ class TraceView(QtWidgets.QWidget):
         if show_dff:
             y = dff(y)
 
-        # Stacked: move each trace up by a fixed step, first ROI on top.
+        # Stacked: move each visible trace up by a fixed step, first ROI on top.
+        shown = [index for index, name in enumerate(self.roi_names) if name not in self.hidden_names]
         step = 0.0
-        if stacked and np.isfinite(y).any():
-            step = 1.1 * np.nanmax(np.nanmax(y, axis=0) - np.nanmin(y, axis=0))
-        n_curves = len(self.curves)
-        for index, curve in enumerate(self.curves):
-            curve.setData(x, y[:, index] + (n_curves - 1 - index) * step)
+        if stacked and shown and np.isfinite(y[:, shown]).any():
+            step = 1.1 * np.nanmax(np.nanmax(y[:, shown], axis=0) - np.nanmin(y[:, shown], axis=0))
+        for position, index in enumerate(shown):
+            self.curves[index].setData(x, y[:, index] + (len(shown) - 1 - position) * step)
 
         label = "dF/F" if show_dff else "Mean of ROI (raw counts)"
         if stacked:

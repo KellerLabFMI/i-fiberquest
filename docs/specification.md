@@ -151,7 +151,7 @@ First working version: camera, live view, ROIs, live traces and saving. No NI bo
 | Acquisition modes | Two separate modes. "internal": the camera runs on its own clock (live view). "external": each frame is started by a trigger from the NI board (experiments). The mode is given when the camera starts; it is not a camera setting. All other camera settings are shared by both modes. The mode is written to the `.pii`. | Decided |
 | External mode | The NI board part is not built yet. The simulated camera refuses "external"; the Prime 95B code maps it to the edge trigger mode but is untested. | Not built yet |
 | Timing in this version | Live view and recordings both use the camera's internal clock, so there is no shared clock with aux signals yet. | Proposed |
-| ROI file | `<name>_rois.csv`, text, header `name,x,y,radius,is_background`. ROIs are circles in pixels of the saved frame. The same format is used for saved ROI sets. | Proposed |
+| ROI file | `<name>_rois.csv`, text, header `name,x,y,radius,is_background,color` (`color` is the display color of the ROI and its trace). ROIs are circles in pixels of the saved frame. The same format is used for saved ROI sets. | Proposed |
 | Trace file | `<name>_traces.csv`, text, header `frame` then the ROI names, one line per saved frame, written during the recording. `frame` counts from 1 (frame 1 is the first frame in the `.pid`). Values are raw ROI means, no background subtraction. | Proposed |
 | Configuration file | `config/zapmap.yaml` in the repository: save folder, stackID file, default camera, file prefix. Can be edited from the app; a change is used at the next recording. | Proposed |
 | StackID | Local counter file (default `data/stackid.txt`) until the shared path is known. Its location is set in the configuration file. No file lock yet. | Proposed |
@@ -286,8 +286,8 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 
 - Left panel, always visible: Live, Experiment (with its length in frames and a read-only conversion to seconds or minutes) and Stop. The status information is at the bottom of this panel.
 - The rest of the window is either image mode or trace mode. Each mode has its own panel on the right.
-- Image mode: camera image; right panel with contrast (auto or sliders), a small histogram, and the ROI list (add, rename, delete, save, load).
-- Trace mode: large trace plot; right panel with raw or dF/F, y limits (auto or given), number of samples shown, stacked or overlaid. Below the plot is a bottom panel that holds one exchangeable widget; the first one is the trigger-aligned traces (empty until the NI board exists). New widget types are added to the list in `gui/bottom_widgets.py`.
+- Image mode: camera image; right panel with contrast (auto or sliders), a small histogram, and the ROI list (add, rename, delete, save, load). Each ROI row has a color button; the color is used for the circle, its label and its trace, and is saved with the ROI set.
+- Trace mode: large trace plot; right panel with raw or dF/F, y limits (auto or given), number of samples shown, stacked or overlaid, and a ROI list for display only (color button, and an eye button that hides a trace; a hidden ROI is still measured and saved). Below the plot is a bottom panel that holds one exchangeable widget; the first one is the trigger-aligned traces (empty until the NI board exists). New widget types are added to the list in `gui/bottom_widgets.py`.
 - Menu bar: Settings (app settings) and Camera (camera choice and camera settings).
 - All colors and style values are in `gui/theme.py`; changing `ACTIVE_THEME` there changes the whole GUI.
 - dF/F on screen uses a low percentile of the shown window as baseline (`engine.traces.dff`). **Proposed**, see open point 10.

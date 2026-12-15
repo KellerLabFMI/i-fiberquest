@@ -52,7 +52,7 @@ Copy the exact layout from a lab example file before writing the writer.
 
 ## Minimal version files (Proposed, see spec section 5.3)
 
-- `<name>_rois.csv`: the ROI set used for the recording. Header `name,x,y,radius,is_background`. x is the centre column and y the centre row, in pixels of the saved frame.
+- `<name>_rois.csv`: the ROI set used for the recording. Header `name,x,y,radius,is_background,color`. x is the centre column and y the centre row, in pixels of the saved frame. `color` is the display color (for example `#4dd0e1`); files without this column still load.
 - `<name>_traces.csv`: raw mean of each ROI for every saved frame. Header `frame` then the ROI names. The frame column counts from 1 and is the position in the `.pid`.
 - The `.pii` also holds `trigger_mode` (`internal` or `external`).
 - StackID: a local counter file for now. Its path and the save folder are in `config/zapmap.yaml` and can be changed from the app.

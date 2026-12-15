@@ -14,6 +14,7 @@ from PyQt6 import QtCore, QtWidgets
 from zapmap.engine.files import load_rois, save_rois
 from zapmap.engine.traces import Roi
 from zapmap.gui import theme
+from zapmap.gui.roi_list import RoiList
 
 BACKGROUND_NAME = "background"
 DEFAULT_RADIUS = 20.0
@@ -23,20 +24,18 @@ ROI_FILE_FILTER = "ROI files (*.csv)"
 class ImageView(QtWidgets.QWidget):
     # Sent whenever an ROI is added, deleted, renamed, moved, resized or loaded.
     rois_changed = QtCore.pyqtSignal()
+    # Sent when only the color of an ROI changed (nothing to recompute).
+    roi_colors_changed = QtCore.pyqtSignal()
 
     def __init__(self):
         super().__init__()
         # One pg.CircleROI per ROI, in the same order as the rows of the list.
-        # Each circle has .roi_name, .is_background and .label (the text on the image).
+        # Each circle has .roi_name, .roi_color, .is_background and .label (the text
+        # on the image).
         self.circles = []
         self.selected_circle = None
         self.locked = False
         self.saturation_level = 65535
-
-        colors = theme.ACTIVE_THEME
-        self.fiber_pen = pg.mkPen(colors.roi, width=2)
-        self.background_pen = pg.mkPen(colors.background_roi, width=2)
-        self.selected_pen = pg.mkPen(colors.selected_roi, width=3)
 
         # Image
         self.graphics = pg.GraphicsLayoutWidget()
@@ -95,8 +94,9 @@ class ImageView(QtWidgets.QWidget):
         contrast_layout.addWidget(self.saturation_label, 4, 0, 1, 3)
 
         # ROI list and buttons
-        self.roi_list = QtWidgets.QListWidget()
+        self.roi_list = RoiList()
         self.roi_list.currentRowChanged.connect(self.on_list_row_changed)
+        self.roi_list.color_picked.connect(self.set_roi_color)
         self.add_button = QtWidgets.QPushButton("Add")
         self.add_background_button = QtWidgets.QPushButton("Add background")
         self.rename_button = QtWidgets.QPushButton("Rename")
@@ -216,6 +216,7 @@ class ImageView(QtWidgets.QWidget):
                     y=float(y),
                     radius=float(radius),
                     is_background=circle.is_background,
+                    color=circle.roi_color,
                 )
             )
         return rois
@@ -226,36 +227,73 @@ class ImageView(QtWidgets.QWidget):
             self.image_plot.removeItem(circle)
         self.circles = []
         self.selected_circle = None
-        self.roi_list.clear()
         for roi in rois:
             self.add_circle(roi)
+        self.refresh_list()
         self.rois_changed.emit()
 
     def add_circle(self, roi):
         top_left = (roi.x - roi.radius, roi.y - roi.radius)
         size = (2 * roi.radius, 2 * roi.radius)
-        circle = pg.CircleROI(top_left, size, pen=self.normal_pen(roi.is_background))
+        circle = pg.CircleROI(top_left, size)
         circle.roi_name = roi.name
         circle.is_background = roi.is_background
+        circle.roi_color = roi.color or self.default_color(roi.is_background)
+        circle.setPen(self.normal_pen(circle))
         # Needed so that a click on the circle selects it.
         circle.setAcceptedMouseButtons(QtCore.Qt.MouseButton.LeftButton)
         circle.sigClicked.connect(self.on_circle_clicked)
         circle.sigRegionChangeStarted.connect(self.select_circle)
         circle.sigRegionChangeFinished.connect(self.on_circle_moved)
 
-        circle.label = pg.TextItem(roi.name, color=theme.ACTIVE_THEME.roi, anchor=(0, 1))
+        circle.label = pg.TextItem(roi.name, color=circle.roi_color, anchor=(0, 1))
         circle.label.setParentItem(circle)
 
         self.image_plot.addItem(circle)
         self.circles.append(circle)
-        self.roi_list.addItem(roi.name)
         self.apply_lock(circle)
         return circle
 
-    def normal_pen(self, is_background):
+    def refresh_list(self):
+        """Make the rows of the list match the circles."""
+        self.roi_list.set_rows(
+            [circle.roi_name for circle in self.circles],
+            [circle.roi_color for circle in self.circles],
+        )
+        if self.selected_circle is None:
+            self.roi_list.setCurrentRow(-1)
+        else:
+            self.roi_list.setCurrentRow(self.circles.index(self.selected_circle))
+
+    def default_color(self, is_background):
+        """Color of a new ROI: the first trace color that no other ROI uses yet."""
         if is_background:
-            return self.background_pen
-        return self.fiber_pen
+            return theme.ACTIVE_THEME.background_roi
+        used = [circle.roi_color for circle in self.circles]
+        for color in theme.ACTIVE_THEME.trace_colors:
+            if color not in used:
+                return color
+        return theme.trace_color(len(self.circles))
+
+    def normal_pen(self, circle):
+        """Pen of a circle that is not selected: its own color."""
+        return pg.mkPen(circle.roi_color, width=2)
+
+    def selected_pen(self, circle):
+        """The selected circle keeps its color and is drawn thicker."""
+        return pg.mkPen(circle.roi_color, width=4)
+
+    def set_roi_color(self, row, color):
+        """Change the color of one ROI (from the color button of its row)."""
+        circle = self.circles[row]
+        circle.roi_color = color
+        circle.label.setColor(color)
+        if circle is self.selected_circle:
+            circle.setPen(self.selected_pen(circle))
+        else:
+            circle.setPen(self.normal_pen(circle))
+        self.roi_list.set_row_color(row, color)
+        self.roi_colors_changed.emit()
 
     def image_centre(self):
         image = self.image_item.image
@@ -276,7 +314,9 @@ class ImageView(QtWidgets.QWidget):
     def add_fiber_roi(self):
         x, y = self.image_centre()
         roi = Roi(name=self.next_fiber_name(), x=x, y=y, radius=DEFAULT_RADIUS)
-        self.select_circle(self.add_circle(roi))
+        circle = self.add_circle(roi)
+        self.refresh_list()
+        self.select_circle(circle)
         self.rois_changed.emit()
 
     def add_background_roi(self):
@@ -288,7 +328,9 @@ class ImageView(QtWidgets.QWidget):
                 return
         x, y = self.image_centre()
         roi = Roi(name=BACKGROUND_NAME, x=x, y=y, radius=DEFAULT_RADIUS, is_background=True)
-        self.select_circle(self.add_circle(roi))
+        circle = self.add_circle(roi)
+        self.refresh_list()
+        self.select_circle(circle)
         self.rois_changed.emit()
 
     def rename_selected(self):
@@ -310,7 +352,7 @@ class ImageView(QtWidgets.QWidget):
             return
         circle.roi_name = new_name
         circle.label.setText(new_name)
-        self.roi_list.item(self.circles.index(circle)).setText(new_name)
+        self.roi_list.set_row_name(self.circles.index(circle), new_name)
         self.rois_changed.emit()
 
     def delete_selected(self):
@@ -321,7 +363,7 @@ class ImageView(QtWidgets.QWidget):
         self.selected_circle = None
         self.circles.remove(circle)
         self.image_plot.removeItem(circle)
-        self.roi_list.takeItem(row)
+        self.refresh_list()
         self.rois_changed.emit()
 
     # ----- selection: the list row and the circle always agree -----
@@ -340,9 +382,9 @@ class ImageView(QtWidgets.QWidget):
         if circle is self.selected_circle:
             return
         if self.selected_circle is not None:
-            self.selected_circle.setPen(self.normal_pen(self.selected_circle.is_background))
+            self.selected_circle.setPen(self.normal_pen(self.selected_circle))
         self.selected_circle = circle
-        circle.setPen(self.selected_pen)
+        circle.setPen(self.selected_pen(circle))
         self.roi_list.setCurrentRow(self.circles.index(circle))
 
     # ----- lock while recording -----
