@@ -39,6 +39,7 @@ thread (the GUI thread or the script). The other methods can be called from
 anywhere.
 """
 
+import logging
 import queue
 import shutil
 import threading
@@ -50,6 +51,8 @@ import numpy as np
 
 from zapmap.engine import files
 from zapmap.engine.traces import roi_means
+
+log = logging.getLogger("zapmap.recording")
 
 # Refuse to start a recording with less free disk space than this.
 MIN_FREE_DISK_GB = 5.0
@@ -355,6 +358,7 @@ class Recorder:
                     if frame_number >= self._frames_to_record:
                         break
         except Exception as error:
+            log.exception("Acquisition stopped after %d frames", frame_number)
             self._set_error(f"Acquisition stopped: {error}")
         finally:
             if self._recording:
@@ -387,6 +391,7 @@ class Recorder:
                         self._frames_saved = pid_writer.n_frames
                 except Exception as error:
                     failed = True
+                    log.exception("Writing stopped")
                     self._set_error(f"Writing stopped: {error}")
         finally:
             for close in (pid_writer.close, trace_writer.close, frame_log_writer.close):

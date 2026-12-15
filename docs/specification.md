@@ -104,6 +104,12 @@ Source: Prime 95B manual (2019 edition) and the PyVCAM 2.3.2 source. Nothing her
 
 Still open: section 11, points 18 and 19.
 
+### 3.4 Prime 95B: first run on the rig (15 Dec 2026)
+
+- Default camera settings are the ones used in Teledyne Beacon on the rig: port 0 (CMOS), speed 1 (100 MHz), gain 1 (HDR, 16 bit), exposure 5 ms, region x 300, y 300, 600 x 600, binning 1, expose out Any Row, clearing Never, all despeckle filters off. Beacon shows ADC offset 100; zapmap reads it from the camera for the "Bias offset" setting. The temperature setpoint (-10 in Beacon) is not set by zapmap.
+- The first live run stopped with "Acquisition not active" (PyVCAM reports this when PVCAM says the camera is idle). Cause not known yet. `uv run python -m zapmap.engine.camera_check` runs a live acquisition step by step, adding one zapmap setting at a time, and writes `logs/camera_check.txt`.
+- The acquisition process writes `logs/zapmap_engine.log`: camera settings at every start and every error with full details.
+
 ## 4. Timing
 
 - Frame rate target: about 50 Hz (20 ms per frame). Exposure adjustable.

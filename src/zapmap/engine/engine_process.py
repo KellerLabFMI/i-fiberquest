@@ -45,6 +45,7 @@ import time
 from multiprocessing.connection import Client, Listener
 
 from zapmap.engine.camera import create_camera
+from zapmap.engine.log import start_log_file
 from zapmap.engine.recording import Recorder, free_disk_gb
 
 # How long the window waits for an answer before it reports a problem.
@@ -283,13 +284,16 @@ def main():
         return
 
     # The first command creates the camera and the recorder.
+    log = start_log_file()
     try:
         _target, _name, arguments, _keywords = connection.recv()
         camera_name, config, rescue_window_module = arguments
+        log.info("Acquisition process started for camera '%s'", camera_name)
         camera = create_camera(camera_name)
         camera.open()
         recorder = Recorder(camera, config)
     except Exception as error:
+        log.exception("Could not open the camera")
         _send_answer(connection, "error", error)
         return
     _send_answer(connection, "ok", None)
@@ -326,6 +330,7 @@ def main():
                 else:
                     result = attribute
             except Exception as error:
+                log.exception("Command %s.%s failed", target_name, attribute_name)
                 _send_answer(connection, "error", error)
             else:
                 _send_answer(connection, "ok", result)

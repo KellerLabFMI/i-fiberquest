@@ -11,6 +11,7 @@ The trigger mode is chosen in start(); it is not one of the settings.
 """
 
 import copy
+import logging
 import time
 from dataclasses import dataclass
 
@@ -21,6 +22,9 @@ TRIGGER_MODES = ["internal", "external"]
 
 # get_frame() waits at most this long for a new frame before it returns None.
 FRAME_TIMEOUT_S = 0.1
+
+# Messages go to the log file of the acquisition process (see engine/log.py).
+log = logging.getLogger("zapmap.camera")
 
 
 @dataclass
@@ -416,8 +420,14 @@ def turn_off_post_processing(cam):
 class Prime95B(Camera):
     """Photometrics Prime 95B through PyVCAM (package `pyvcam` 2.x from PyPI).
 
-    NOT TESTED ON HARDWARE: this was written from the PyVCAM documentation and
-    source on a computer without the camera. Check it on the rig before use.
+    NOT YET WORKING ON HARDWARE: this was written from the PyVCAM documentation
+    and source on a computer without the camera. The first run on the rig
+    (15 December 2026) stopped with "Acquisition not active". To find the
+    cause run `uv run python -m zapmap.engine.camera_check` on the rig.
+
+    The default settings are the ones used in Teledyne Beacon on the rig
+    (15 December 2026): port 0, speed 1 (100 MHz), gain 1 (HDR, 16 bit),
+    exposure 5 ms, region x 300, y 300, 600 x 600, no binning, clearing "Never".
 
     Internal trigger: the camera runs freely; one frame takes exposure plus
     readout, so the frame rate follows from the exposure and the camera ROI.
@@ -447,23 +457,20 @@ class Prime95B(Camera):
         super().__init__()
         self._cam = None
         self._pvc = None
-        self._add_setting(Setting("exposure_ms", "Exposure", "float", 10.0, 0.01, 10000.0, unit="ms"))
+        self._add_setting(Setting("exposure_ms", "Exposure", "float", 5.0, 0.01, 10000.0, unit="ms"))
         self._add_setting(
             Setting("frame_rate_hz", "Frame rate (measured)", "float", 0.0, unit="Hz", read_only=True)
         )
         self._add_setting(Setting("binning", "Binning", "choice", 1, choices=[1, 2, 4]))
-        self._add_setting(Setting("roi_x", "ROI x", "int", 0, 0, self.SENSOR_WIDTH - 1, unit="px"))
-        self._add_setting(Setting("roi_y", "ROI y", "int", 0, 0, self.SENSOR_HEIGHT - 1, unit="px"))
-        self._add_setting(
-            Setting("roi_width", "ROI width", "int", self.SENSOR_WIDTH, 1, self.SENSOR_WIDTH, unit="px")
-        )
-        self._add_setting(
-            Setting("roi_height", "ROI height", "int", self.SENSOR_HEIGHT, 1, self.SENSOR_HEIGHT, unit="px")
-        )
-        # Port, speed and gain are index numbers in the camera's own tables.
+        self._add_setting(Setting("roi_x", "ROI x", "int", 300, 0, self.SENSOR_WIDTH - 1, unit="px"))
+        self._add_setting(Setting("roi_y", "ROI y", "int", 300, 0, self.SENSOR_HEIGHT - 1, unit="px"))
+        self._add_setting(Setting("roi_width", "ROI width", "int", 600, 1, self.SENSOR_WIDTH, unit="px"))
+        self._add_setting(Setting("roi_height", "ROI height", "int", 600, 1, self.SENSOR_HEIGHT, unit="px"))
+        # Port, speed and gain are index numbers in the camera's own tables, as
+        # Beacon shows them: port 0 "CMOS", speed 1 "100 MHz", gain 1 "HDR (16bit)".
         # Together they select the bit depth mode (12 or 16 bit on the Prime 95B).
         self._add_setting(Setting("readout_port", "Readout port", "int", 0, 0, 10))
-        self._add_setting(Setting("speed", "Speed index", "int", 0, 0, 10))
+        self._add_setting(Setting("speed", "Speed index", "int", 1, 0, 10))
         self._add_setting(Setting("gain", "Gain index", "int", 1, 1, 10))
         self._add_setting(Setting("bit_depth", "Bit depth", "int", 16, unit="bit", read_only=True))
         # Signal the camera adds to every pixel even in the dark. It is subtracted
@@ -476,6 +483,7 @@ class Prime95B(Camera):
             ("speed_name", "Speed"),
             ("gain_name", "Gain"),
             ("expose_out_mode", "Expose out"),
+            ("clear_mode", "Clearing"),
             ("post_processing", "On-camera processing"),
             ("readout_ms", "Readout time (ms)"),
         ]:
@@ -515,7 +523,19 @@ class Prime95B(Camera):
                 self._settings["binning"].choices = square
         self._settings["bit_depth"].value = int(self._cam.bit_depth)
         self.max_value = 2 ** int(self._cam.bit_depth) - 1
+        try:
+            # Beacon shows this as "ADC offset". Used only for dF/F on screen.
+            self._settings["offset_counts"].value = int(self._cam.adc_offset)
+        except Exception:
+            pass  # not reported: keep the factory value
         self.is_open = True
+        log.info(
+            "Opened %s, sensor %s, PVCAM %s, bias offset %s",
+            getattr(self._cam, "name", "?"),
+            self._cam.sensor_size,
+            _try(pvc.get_pvcam_version),
+            self._settings["offset_counts"].value,
+        )
 
     def close(self):
         if not self.is_open:
@@ -607,6 +627,16 @@ class Prime95B(Camera):
         cam.exp_out_mode = any_row
         self._settings["expose_out_mode"].value = "Any Row"
 
+        # Clearing "Never", as in Beacon on the rig. If the camera does not offer
+        # it, its own choice is kept and shown.
+        try:
+            if "Never" in cam.clear_modes:
+                cam.clear_mode = "Never"
+            names = {number: name for name, number in cam.clear_modes.items()}
+            self._settings["clear_mode"].value = str(names.get(cam.clear_mode, cam.clear_mode))
+        except Exception as error:
+            self._settings["clear_mode"].value = f"not set ({error})"
+
         # ROI position and size are in sensor pixels; binning is applied on top.
         # reset_rois first: without it PyVCAM adds a second ROI on the second start
         # (the camera supports several) or refuses it as overlapping.
@@ -634,12 +664,24 @@ class Prime95B(Camera):
 
         self.frames_lost = 0
         self._last_frame_count = 0
+        buffer_frames = self._driver_buffer_frames()
+        log.info(
+            "Starting: trigger %s, exposure %d us, %s, driver buffer %d frames",
+            trigger_mode,
+            exposure_us,
+            {setting.name: setting.value for setting in self._settings.values()},
+            buffer_frames,
+        )
         cam.start_live(
             exp_time=exposure_us,
-            buffer_frame_count=self._driver_buffer_frames(),
+            buffer_frame_count=buffer_frames,
             reset_frame_counter=True,
         )
         self.is_acquiring = True
+        self._trigger_mode = trigger_mode
+        self._start_time = time.perf_counter()
+        self._last_frame_time = None
+        log.info("Started. Camera status: %s", _try(cam.check_frame_status))
         try:
             # Reported by the camera in microseconds.
             self._settings["readout_ms"].value = f"{cam.readout_time / 1000:.3f}"
@@ -661,9 +703,21 @@ class Prime95B(Camera):
             )
         except RuntimeError as error:
             # PyVCAM reports "no frame in time" as a RuntimeError with this text.
-            if "timeout" in str(error).lower():
+            text = str(error).lower()
+            if "timeout" in text:
                 return None
-            raise
+            if "not active" in text:
+                # The camera says it is idle. Right after the start this may only
+                # mean that the first exposure has not begun, so wait a little
+                # before calling it an error. With external triggers it may simply
+                # be waiting for the next trigger, so that is never an error here.
+                last = self._last_frame_time or self._start_time
+                waiting_for_trigger = self._trigger_mode == "external"
+                if waiting_for_trigger or time.perf_counter() - last < NOT_ACTIVE_PATIENCE_S:
+                    time.sleep(0.005)
+                    return None
+            raise RuntimeError(self._describe_failure(error)) from error
+        self._last_frame_time = time.perf_counter()
         self._settings["frame_rate_hz"].value = float(frames_per_second)
 
         # frame_count is the driver's count of frames received from the camera.
@@ -682,6 +736,29 @@ class Prime95B(Camera):
             self.last_frame_info["camera_time_s"] = header["timestampBofPs"] * 1e-12
         # pixel_data has shape (height, width).
         return np.asarray(frame["pixel_data"], dtype=np.uint16)
+
+    def _describe_failure(self, error):
+        """Everything known about a failed acquisition, for the status line and the log."""
+        waited = time.perf_counter() - (self._last_frame_time or self._start_time)
+        return (
+            f"{error} Camera status: {_try(self._cam.check_frame_status)}. "
+            f"Frames received before this: {self._last_frame_count}. "
+            f"No frame for {waited:.1f} s. Trigger mode: {self._trigger_mode}. "
+            "If Teledyne Beacon or another camera program is open, close it. "
+            "Details are in the log file (logs/zapmap_engine.log)."
+        )
+
+
+# How long the camera may report "not active" without a frame before it is an error.
+NOT_ACTIVE_PATIENCE_S = 3.0
+
+
+def _try(function):
+    """Call a function that only gives information; return the error text if it fails."""
+    try:
+        return function()
+    except Exception as error:
+        return f"(not available: {error})"
 
 
 def create_camera(name):

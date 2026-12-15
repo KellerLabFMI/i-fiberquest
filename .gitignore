@@ -224,3 +224,6 @@ __marimo__/
 
 # zapmap recordings and local stackID counter
 data/
+
+# zapmap log files
+logs/
