@@ -1,15 +1,13 @@
 """Trace mode: big plot of the live traces, a bottom panel, and display controls.
 
 The values come from the engine (raw mean of each ROI per frame). This view
-keeps the last samples and draws them. dF/F is computed by the engine function
-zapmap.engine.traces.dff.
+keeps the last samples and draws them as they are (no dF/F in the live view).
 """
 
 import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
-from zapmap.engine.traces import dff
 from zapmap.gui import theme
 from zapmap.gui.bottom_widgets import BOTTOM_WIDGET_TYPES
 from zapmap.gui.roi_list import RoiList
@@ -119,8 +117,6 @@ class TraceView(QtWidgets.QWidget):
         self.redraw()
 
     def build_right_panel(self):
-        self.signal_combo = QtWidgets.QComboBox()
-        self.signal_combo.addItems(["Raw", "dF/F"])
         self.layout_combo = QtWidgets.QComboBox()
         self.layout_combo.addItems(["Overlaid", "Stacked"])
         self.samples_spin = QtWidgets.QSpinBox()
@@ -139,7 +135,6 @@ class TraceView(QtWidgets.QWidget):
         self.y_min_spin.setValue(0)
         self.y_max_spin.setValue(3000)
 
-        self.signal_combo.currentIndexChanged.connect(self.redraw)
         self.layout_combo.currentIndexChanged.connect(self.redraw)
         self.samples_spin.valueChanged.connect(self.redraw)
         self.y_auto_check.toggled.connect(self.on_y_auto_toggled)
@@ -148,7 +143,6 @@ class TraceView(QtWidgets.QWidget):
 
         display_box = QtWidgets.QGroupBox("Trace display")
         display_form = QtWidgets.QFormLayout(display_box)
-        display_form.addRow("Signal", self.signal_combo)
         display_form.addRow("Layout", self.layout_combo)
         display_form.addRow("Samples shown", self.samples_spin)
 
@@ -273,7 +267,6 @@ class TraceView(QtWidgets.QWidget):
 
     def redraw(self):
         """Draw the last samples with the settings of the right panel."""
-        show_dff = self.signal_combo.currentText() == "dF/F"
         stacked = self.layout_combo.currentText() == "Stacked"
 
         n_shown = self.samples_spin.value()
@@ -281,8 +274,6 @@ class TraceView(QtWidgets.QWidget):
         n_drawn = len(self.frame_numbers) if self.moved_by_hand else n_shown
         x = self.frame_numbers[-n_drawn:]
         y = self.values[-n_drawn:]
-        if show_dff:
-            y = dff(y)
 
         # Stacked: move each visible trace up by a fixed step, first ROI on top.
         shown = [index for index, name in enumerate(self.roi_names) if name not in self.hidden_names]
@@ -292,7 +283,7 @@ class TraceView(QtWidgets.QWidget):
         for position, index in enumerate(shown):
             self.curves[index].setData(x, y[:, index] + (len(shown) - 1 - position) * step)
 
-        label = "dF/F" if show_dff else "Mean of ROI (raw counts)"
+        label = "Mean of ROI (raw counts)"
         if stacked:
             label += ", stacked with an offset"
         self.plot.setLabel("left", label)

@@ -89,7 +89,6 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         # Trace mode, with every display setting used once
         window.trace_mode_button.click()
         assert window.mode_stack.currentWidget() is trace_view
-        trace_view.signal_combo.setCurrentText("dF/F")
         trace_view.layout_combo.setCurrentText("Stacked")
         trace_view.samples_spin.setValue(20)
         trace_view.y_auto_check.setChecked(False)

@@ -250,7 +250,7 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 
 ### 8.1 Main view
 
-- One live trace per ROI, raw or dF/F
+- One live trace per ROI, raw counts (no dF/F in the live view, decided 15 Dec 2026; dF/F is planned for the trigger-aligned traces)
 - Markers at stimulation times
 - Start and stop, protocol selection, current stackID
 - Status: frames saved, dropped frames, disk space, laser state
@@ -287,10 +287,10 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 - Left panel, always visible: Live, Experiment (with its length in frames and a read-only conversion to seconds or minutes) and Stop. The status information is at the bottom of this panel.
 - The rest of the window is either image mode or trace mode. Each mode has its own panel on the right.
 - Image mode: camera image; right panel with contrast (auto or sliders), a small histogram, and the ROI list (add, rename, delete, save, load). Each ROI row has a color button; the color is used for the circle, its label and its trace, and is saved with the ROI set.
-- Trace mode: large trace plot; right panel with raw or dF/F, y limits (auto or given), number of samples shown, stacked or overlaid, and a ROI list for display only (color button, and an eye button that hides a trace; a hidden ROI is still measured and saved). Below the plot is a bottom panel that holds one exchangeable widget; the first one is the trigger-aligned traces (empty until the NI board exists). New widget types are added to the list in `gui/bottom_widgets.py`.
+- Trace mode: large trace plot; right panel with y limits (auto or given), number of samples shown, stacked or overlaid, and a ROI list for display only (color button, and an eye button that hides a trace; a hidden ROI is still measured and saved). Below the plot is a bottom panel that holds one exchangeable widget; the first one is the trigger-aligned traces (empty until the NI board exists). New widget types are added to the list in `gui/bottom_widgets.py`.
 - Menu bar: Settings (app settings) and Camera (camera choice and camera settings).
 - All colors and style values are in `gui/theme.py`; changing `ACTIVE_THEME` there changes the whole GUI.
-- dF/F on screen uses a low percentile of the shown window as baseline (`engine.traces.dff`). **Proposed**, see open point 10.
+- The live traces show raw counts only. dF/F was removed from the live view (decided 15 Dec 2026). It is planned for the trigger-aligned traces; its baseline is open point 10.
 
 ## 9. Safety and reliability
 
@@ -318,7 +318,7 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 7. Extensions for the protocol copy, trial log and calibration copy.
 8. Record to a local SSD and copy afterwards?
 9. Location calibration method: fluorescent slide, or an automatic galvo scan that looks for the glow of each fiber (to be tested).
-10. dF/F on screen: how to define the baseline; subtract a background ROI or not.
+10. dF/F in the trigger-aligned traces (not in the live view): how to define the baseline; subtract a background ROI or not.
 11. Installation: the lab installs Python packages only from conda-forge and bioconda. The camera wrapper (PyVCAM) is installed from GitHub as far as known, so this needs to be checked.
     *Note, 14 Dec 2026:* the environment is now managed with uv (packages from PyPI, no conda). PyVCAM 2.3.2 is on PyPI with Windows wheels for Python 3.9 to 3.14, so it installs with uv. It still needs the Photometrics PVCAM runtime installed on the computer.
 12. Meaning of the `S1` prefix in file names, and whether it is always `S1` here.
