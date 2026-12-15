@@ -155,6 +155,8 @@ class Recorder:
                 "recording": self._recording,
                 "stack_name": self._stack_name,
                 "frames_saved": self._frames_saved,
+                # Length of a recording that ends by itself; None if it runs until stop().
+                "frames_planned": self._frames_to_record,
                 # Lost on our side (could not be saved) plus lost inside the camera driver.
                 "frames_dropped": self._frames_dropped + self.camera.frames_lost,
                 "error": self._error,

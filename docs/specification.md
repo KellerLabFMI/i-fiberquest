@@ -164,7 +164,10 @@ Reading frames from the camera and writing them to disk must lose as few frames 
 - The camera and the file writing run in their own process (`engine/engine_process.py`), started by the window. The window process only sends short commands and fetches the newest frame, trace samples and status.
 - The acquisition process has high priority on Windows.
 - Inside it, one thread reads every frame from the camera and a second thread writes the files. Frames wait in a queue (up to about 1 GB) if the disk is briefly slow.
-- If the window hangs, frames are still read and saved. If the window process dies, the acquisition process stops and closes the files, so they stay valid.
+- If the window hangs, frames are still read and saved.
+- **Decided (15 December 2026):** if the window process dies during an experiment, the acquisition process finishes the planned frames. It starts a small rescue window (`gui/rescue_window.py`) that stays on top and shows that the recording continues, frames saved out of planned, time left, dropped frames and a Stop button. The rescue window cannot be closed while the recording runs. If it disappears too, it is started again (up to 5 times); if no window can be shown, the recording still finishes. When the laser is added, the rescue window must also show the laser state.
+- If the window process dies while nothing is being recorded (live view), the acquisition process closes everything and ends.
+- Not built: starting zapmap again does not reattach to a running recording. Wait for the rescue window to finish first.
 - Measured with the simulated camera at 50 Hz, full frame, 9 ROIs, while the display side was kept fully busy for 6 s: with everything in one process 26 of 300 frames were recorded; with the separate process 300 of 300.
 - A script without a display can still use `Camera` and `Recorder` directly in one process.
 
@@ -326,7 +329,7 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 16. Decided: continue and flag it.
 17. Decided: USB 3 for now, PCIe if needed.
 18. Ask Teledyne: correct clear mode for the 95B (the manual contradicts itself), trigger pulse width, trigger delay and jitter.
-19. If the window crashes during an experiment, the acquisition process stops and closes the files (current behavior). Alternative: finish the planned frames without a window.
+19. Decided: if the window crashes during an experiment, the planned frames are finished and a rescue window is shown (section 5.4).
 
 ## 12. Suggested build order
 

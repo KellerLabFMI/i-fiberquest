@@ -20,6 +20,8 @@ from zapmap.gui.image_view import ImageView
 from zapmap.gui.trace_view import TraceView
 
 POLL_INTERVAL_MS = 30
+# Program the acquisition process shows if this window disappears during an experiment.
+RESCUE_WINDOW_MODULE = "zapmap.gui.rescue_window"
 DEFAULT_EXPERIMENT_FRAMES = 15000
 
 # Names shown in the Camera menu. A camera not listed here is shown by its engine name.
@@ -188,7 +190,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.recorder.stop()
         try:
-            new_engine = EngineProcess(new_name, self.config)
+            new_engine = EngineProcess(new_name, self.config, RESCUE_WINDOW_MODULE)
         except Exception as error:
             # For example the camera driver is not installed. Keep the old camera.
             QtWidgets.QMessageBox.warning(self, "Camera", str(error))

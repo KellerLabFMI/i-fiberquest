@@ -93,3 +93,62 @@ def test_closing_the_window_side_closes_the_files(engine, tmp_path):
     assert not engine.is_alive()
     movie = files.read_pid(tmp_path / "data" / f"{name}.pid")
     assert movie.shape[0] > 10
+
+
+# A window-side program that starts an experiment of 300 frames and then dies
+# after 1 second (about 100 frames) without any clean-up.
+DYING_WINDOW = """
+import os, sys, time
+from zapmap.engine.config import Config
+from zapmap.engine.engine_process import EngineProcess
+from zapmap.engine.traces import Roi
+folder = sys.argv[1]
+engine = EngineProcess("simulated", Config(save_folder=folder, stack_id_file=folder + "/id.txt"),
+                       rescue_window_module=sys.argv[2] or None)
+for name, value in [("roi_width", 100), ("roi_height", 80), ("exposure_ms", 1), ("frame_rate_hz", 100)]:
+    engine.camera.set_setting(name, value)
+engine.recorder.start_recording([Roi("a", 30, 30, 10)], n_frames=300)
+time.sleep(1.0)
+os._exit(1)
+"""
+
+# Stands in for the rescue window: connects, waits for the end, closes the engine.
+RESCUE_STUB = """
+import os, sys, time
+from zapmap.engine.engine_process import KEY_VARIABLE, EngineLink, RemoteRecorder
+link = EngineLink(int(sys.argv[1]), bytes.fromhex(os.environ[KEY_VARIABLE]))
+recorder = RemoteRecorder(link)
+while recorder.status()["recording"]:
+    time.sleep(0.1)
+recorder.stop()
+link.close()
+"""
+
+
+def run_dying_window(tmp_path, rescue_module):
+    import os
+    import subprocess
+    import sys
+
+    (tmp_path / "rescue_stub.py").write_text(RESCUE_STUB)
+    data = tmp_path / "data"
+    data.mkdir()
+    environment = dict(os.environ, PYTHONPATH=str(tmp_path))
+    subprocess.run([sys.executable, "-c", DYING_WINDOW, str(data), rescue_module], env=environment)
+    return data
+
+
+def test_experiment_finishes_after_the_window_died(tmp_path):
+    data = run_dying_window(tmp_path, "rescue_stub")
+    pii = data / "S1-T1.pii"
+    wait_for(lambda: pii.exists() and "frames_saved = 300" in pii.read_text(), timeout=15)
+    assert files.read_pid(data / "S1-T1.pid").shape == (300, 80, 100)
+
+
+def test_without_rescue_window_the_recording_is_closed_cleanly(tmp_path):
+    data = run_dying_window(tmp_path, "")
+    pii = data / "S1-T1.pii"
+    wait_for(lambda: pii.exists() and "frames_saved = 0" not in pii.read_text(), timeout=15)
+    movie = files.read_pid(data / "S1-T1.pid")
+    assert 50 < movie.shape[0] < 300  # stopped early, but only whole frames
+    assert f"frames_saved = {movie.shape[0]}" in pii.read_text()

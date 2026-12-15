@@ -6,7 +6,7 @@ from PyQt6 import QtWidgets
 
 from zapmap.engine.engine_process import EngineProcess
 from zapmap.engine.config import load_config
-from zapmap.gui.main_window import MainWindow
+from zapmap.gui.main_window import RESCUE_WINDOW_MODULE, MainWindow
 from zapmap.gui.theme import apply_theme
 
 
@@ -17,13 +17,13 @@ def start_engine(config):
     """
     name = config.default_camera
     try:
-        engine = EngineProcess(name, config)
+        engine = EngineProcess(name, config, RESCUE_WINDOW_MODULE)
     except Exception as error:
         QtWidgets.QMessageBox.warning(
             None, "Camera", f"{error}\n\nUsing the simulated camera instead."
         )
         name = "simulated"
-        engine = EngineProcess(name, config)
+        engine = EngineProcess(name, config, RESCUE_WINDOW_MODULE)
     return engine, name
 
 
