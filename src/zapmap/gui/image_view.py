@@ -60,6 +60,10 @@ class ImageView(QtWidgets.QWidget):
         self.auto_check.toggled.connect(self.on_auto_toggled)
         self.min_slider, self.min_spin = self.make_level_controls()
         self.max_slider, self.max_spin = self.make_level_controls()
+        # The maximum (white) is always at least 1 above the minimum (black).
+        # Moving one level past the other pushes the other one along.
+        self.min_spin.valueChanged.connect(self.keep_max_above_min)
+        self.max_spin.valueChanged.connect(self.keep_min_below_max)
         self.set_level_controls(0, self.saturation_level)
 
         # Small histogram of the image, with the current levels marked
@@ -146,15 +150,28 @@ class ImageView(QtWidgets.QWidget):
 
     def set_level_controls(self, minimum, maximum):
         """Show these levels in the sliders without changing the image."""
+        minimum = min(max(int(minimum), 0), self.saturation_level - 1)
+        maximum = min(max(int(maximum), minimum + 1), self.saturation_level)
         for widget in (self.min_slider, self.min_spin, self.max_slider, self.max_spin):
             widget.blockSignals(True)
-            widget.setRange(0, self.saturation_level)
+        for widget in (self.min_slider, self.min_spin):
+            widget.setRange(0, self.saturation_level - 1)
+        for widget in (self.max_slider, self.max_spin):
+            widget.setRange(1, self.saturation_level)
         self.min_slider.setValue(int(minimum))
         self.min_spin.setValue(int(minimum))
         self.max_slider.setValue(int(maximum))
         self.max_spin.setValue(int(maximum))
         for widget in (self.min_slider, self.min_spin, self.max_slider, self.max_spin):
             widget.blockSignals(False)
+
+    def keep_max_above_min(self, minimum):
+        if self.max_spin.value() <= minimum:
+            self.max_spin.setValue(minimum + 1)
+
+    def keep_min_below_max(self, maximum):
+        if self.min_spin.value() >= maximum:
+            self.min_spin.setValue(maximum - 1)
 
     def on_auto_toggled(self, auto):
         for widget in (self.min_slider, self.min_spin, self.max_slider, self.max_spin):
