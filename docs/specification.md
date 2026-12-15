@@ -87,6 +87,21 @@ A smaller X Series board with 2 analog outputs also works; laser power is then s
 | Eye camera strobe | Eye camera |
 | Spare channels | Other behavior signals |
 
+### 3.3 Prime 95B: what the manual says (read 15 December 2026)
+
+Source: Prime 95B manual (2019 edition) and the PyVCAM 2.3.2 source. Nothing here has been tried on the camera yet.
+
+- **Speed.** 16-bit mode ("Combined Gain") reads one row in 20 us: 1200 rows take 24 ms, so at most 41 frames per second at full frame. 12-bit mode reads in half the time (12.5 ms, 80 frames per second) but has about ten times less well depth. Only the number of rows matters for speed; columns are free. 2x2 binning is a sum made after readout and does not make the camera faster.
+- **50 Hz needs fewer rows.** With exposure + rows x row time + dark gap <= 20 ms and a 5 ms dark gap: 16-bit allows about 500 rows at 5 ms exposure or 250 rows at 10 ms; 12-bit allows about 960 or 480 rows. Full frame at 50 Hz in 16-bit is not possible.
+- **Trigger.** "Edge Mode": each rising edge starts one frame, exposure time set in software. This is the mode for experiments. The manual does not give the minimum trigger pulse width or the trigger delay; measure them on the rig.
+- **Expose out.** With "Any Row" the signal is high while any row is exposing, which is exposure + rows x row time. Low means the sensor is dark, so this is the signal for placing laser pulses. The expose-out mode also changes when the camera accepts the next trigger.
+- **Frame metadata.** The camera can send a frame number and timestamps (about 20 us accurate) next to each image without changing pixels. zapmap turns this on and writes it to `<name>_frames.csv`.
+- **Processing that changes pixels.** Despeckle filters are on by factory default; PrimeEnhance (denoising) and PrimeLocate must be off for raw data. zapmap does not set these yet.
+- **Lost frames.** PyVCAM silently throws away the oldest frame when its buffer is full. zapmap uses a large buffer (up to 500 frames or about 1 GB) and counts every gap in the driver's frame count as dropped frames.
+- **Connection.** PCIe is the safer choice. On USB 3 the camera needs its own port with no hub.
+
+Open decisions from this are in section 11, points 13 to 18.
+
 ## 4. Timing
 
 - Frame rate target: about 50 Hz (20 ms per frame). Exposure adjustable.
@@ -302,6 +317,14 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 11. Installation: the lab installs Python packages only from conda-forge and bioconda. The camera wrapper (PyVCAM) is installed from GitHub as far as known, so this needs to be checked.
     *Note, 14 Dec 2026:* the environment is now managed with uv (packages from PyPI, no conda). PyVCAM 2.3.2 is on PyPI with Windows wheels for Python 3.9 to 3.14, so it installs with uv. It still needs the Photometrics PVCAM runtime installed on the computer.
 12. Meaning of the `S1` prefix in file names, and whether it is always `S1` here.
+
+13. Prime 95B bit depth against field of view: 16-bit with a band of about 250 to 500 rows (proposed), or 12-bit with more rows and less well depth. Can the bundle image fit in such a band?
+14. Expose-out mode "Any Row" (proposed) and whether Trigger Ready Out is also recorded as an aux channel.
+15. Despeckle filters: off for true raw data (proposed) or left at factory default and logged.
+16. What to do when a frame is lost during an experiment: go on and flag it (current behavior), or stop.
+17. Camera connection: PCIe (proposed) or USB 3.
+18. Ask Teledyne: correct clear mode for the 95B (the manual contradicts itself), trigger pulse width, trigger delay and jitter.
+19. If the window crashes during an experiment, the acquisition process stops and closes the files (current behavior). Alternative: finish the planned frames without a window.
 
 ## 12. Suggested build order
 

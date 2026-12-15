@@ -220,3 +220,14 @@ def test_recording_with_fixed_length_stops_by_itself(recorder, tmp_path):
     assert recorder.status()["frames_saved"] == 30
     movie = files.read_pid(tmp_path / "data" / f"{name}.pid")
     assert movie.shape[0] == 30
+
+
+def test_frame_log_has_one_line_per_saved_frame(recorder, tmp_path):
+    name = recorder.start_recording(ROIS, n_frames=20)
+    wait_for(lambda: not recorder.status()["recording"])
+    recorder.stop()
+    lines = (tmp_path / "data" / f"{name}_frames.csv").read_text().splitlines()
+    assert lines[0] == "frame,computer_time_s,camera_frame_number,camera_time_s"
+    assert len(lines) == 21
+    camera_numbers = [int(line.split(",")[2]) for line in lines[1:]]
+    assert camera_numbers == list(range(1, 21))  # no gap: the camera lost no frame

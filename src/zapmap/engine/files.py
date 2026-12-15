@@ -164,6 +164,45 @@ def load_rois(path):
 # --- ROI traces text file ----------------------------------------------------
 
 
+class FrameLogWriter:
+    """Writes one line per saved frame with what is known about its timing.
+
+    Columns:
+    frame                position in the .pid file, counted from 1
+    computer_time_s      when the frame reached this program, seconds since the first frame
+    camera_frame_number  the camera's own count; a jump means the camera lost frames
+    camera_time_s        start of exposure on the camera's clock, empty if not reported
+    The NI board stays the time base of an experiment; this file is a second,
+    independent check that no frame is missing.
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self._file = open(self.path, "w", newline="", encoding="utf-8")
+        self._writer = csv.writer(self._file)
+        self._writer.writerow(["frame", "computer_time_s", "camera_frame_number", "camera_time_s"])
+        self._file.flush()
+        self._first_time = None
+
+    def write(self, frame_number, computer_time, frame_info):
+        if self._first_time is None:
+            self._first_time = computer_time
+        camera_time = frame_info.get("camera_time_s")
+        self._writer.writerow(
+            [
+                int(frame_number),
+                f"{computer_time - self._first_time:.6f}",
+                frame_info.get("camera_frame_number", ""),
+                "" if camera_time is None else f"{camera_time:.6f}",
+            ]
+        )
+        self._file.flush()
+
+    def close(self):
+        if not self._file.closed:
+            self._file.close()
+
+
 class TraceWriter:
     """Writes ROI means as CSV text, one line per frame, during the recording.
 

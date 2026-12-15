@@ -52,6 +52,13 @@ class Camera:
         self.is_open = False
         self.is_acquiring = False
         self._settings = {}  # name -> Setting, in the order shown to the user
+        # Frames the camera or its driver lost before get_frame() could read them,
+        # counted since the last start().
+        self.frames_lost = 0
+        # What the camera itself says about the frame last returned by get_frame():
+        # "camera_frame_number" (counts from 1 at start) and "camera_time_s"
+        # (camera clock, seconds). Missing entries mean the camera does not report them.
+        self.last_frame_info = {}
 
     # --- settings -----------------------------------------------------------
 
@@ -133,7 +140,8 @@ class Camera:
         """Return the next frame as a uint16 array (height, width).
 
         Returns None if no new frame arrives within about 0.1 s.
-        Frames come in order; the camera object never skips one by itself.
+        Frames come in order. If the camera or its driver lost frames, they are
+        counted in self.frames_lost. self.last_frame_info describes this frame.
         """
         raise NotImplementedError
 
@@ -224,6 +232,7 @@ class SimulatedCamera(Camera):
 
         self._prepare_images()
         self._frame_index = 0
+        self.frames_lost = 0
         self._next_frame_time = time.perf_counter() + self._frame_period_s
         self.is_acquiring = True
 
@@ -318,6 +327,10 @@ class SimulatedCamera(Camera):
             frame[row_slice, col_slice] += signal * disc
 
         self._frame_index += 1
+        self.last_frame_info = {
+            "camera_frame_number": self._frame_index,
+            "camera_time_s": self._frame_index * self._frame_period_s,
+        }
         return np.clip(frame, 0, self.max_value).astype(np.uint16)
 
 
@@ -390,6 +403,11 @@ class Prime95B(Camera):
             raise RuntimeError(f"Could not open the Photometrics camera: {error}") from error
 
         self.SENSOR_WIDTH, self.SENSOR_HEIGHT = self._cam.sensor_size
+        # Offer only the binning factors this camera has (the manual lists 1 and 2).
+        if self._cam.binnings is not None:
+            square = sorted({bin_x for bin_x, bin_y in self._cam.binnings if bin_x == bin_y})
+            if square:
+                self._settings["binning"].choices = square
         self._settings["bit_depth"].value = int(self._cam.bit_depth)
         self.max_value = 2 ** int(self._cam.bit_depth) - 1
         self.is_open = True
@@ -407,15 +425,34 @@ class Prime95B(Camera):
         """Find the camera's exposure mode for our trigger mode.
 
         cam.exp_modes is a dictionary {mode name: number} reported by the camera.
-        On sCMOS cameras the names are like "Internal Trigger" and "Edge Trigger".
+        The manual calls them "Timed Mode (Internal)" and "Edge Mode": in Edge
+        Mode every rising edge on Trigger In starts one frame, and the exposure
+        time is the one set here. The mode is chosen by its PVCAM number, not by
+        its name, because "Software Edge" would also match the word "edge".
         """
-        wanted_word = "internal" if trigger_mode == "internal" else "edge"
-        for mode_name, mode_value in self._cam.exp_modes.items():
-            if wanted_word in mode_name.lower():
-                return mode_value
         if trigger_mode == "internal":
-            return self._constants.EXT_TRIG_INTERNAL
-        return self._constants.EXT_TRIG_EDGE_RISING
+            wanted = self._constants.EXT_TRIG_INTERNAL
+        else:
+            wanted = self._constants.EXT_TRIG_EDGE_RISING
+        if wanted not in self._cam.exp_modes.values():
+            raise RuntimeError(
+                f"The camera does not offer the exposure mode needed for '{trigger_mode}' "
+                f"triggering. It offers: {list(self._cam.exp_modes)}."
+            )
+        return wanted
+
+    def _driver_buffer_frames(self):
+        """How many frames the driver may hold while the reader is briefly behind.
+
+        PyVCAM throws away the oldest frame without an error when this buffer is
+        full, so it is made large: about 10 s of frames at 50 Hz, but not more
+        than about 1 GB of memory.
+        """
+        binning = self.get_setting("binning")
+        frame_bytes = 2 * (self.get_setting("roi_width") // binning) * (
+            self.get_setting("roi_height") // binning
+        )
+        return int(max(16, min(500, 1e9 // max(frame_bytes, 1))))
 
     def start(self, trigger_mode="internal"):
         _check_trigger_mode(trigger_mode)
@@ -434,6 +471,9 @@ class Prime95B(Camera):
         self.max_value = 2 ** int(cam.bit_depth) - 1
 
         # ROI position and size are in sensor pixels; binning is applied on top.
+        # reset_rois first: without it PyVCAM adds a second ROI on the second start
+        # (the camera supports several) or refuses it as overlapping.
+        cam.reset_rois()
         cam.set_roi(
             self.get_setting("roi_x"),
             self.get_setting("roi_y"),
@@ -447,8 +487,21 @@ class Prime95B(Camera):
         cam.exp_res = self._constants.EXP_RES_ONE_MICROSEC
         exposure_us = int(round(self.get_setting("exposure_ms") * 1000))
 
-        # A large buffer in the driver gives the reading thread time to catch up.
-        cam.start_live(exp_time=exposure_us, buffer_frame_count=64)
+        # Ask the camera to send its own frame number and timestamps with each frame.
+        # They travel next to the image and do not change any pixel.
+        try:
+            cam.metadata_enabled = True
+            self._has_metadata = True
+        except Exception:
+            self._has_metadata = False
+
+        self.frames_lost = 0
+        self._last_frame_count = 0
+        cam.start_live(
+            exp_time=exposure_us,
+            buffer_frame_count=self._driver_buffer_frames(),
+            reset_frame_counter=True,
+        )
         self.is_acquiring = True
 
     def stop(self):
@@ -460,8 +513,8 @@ class Prime95B(Camera):
         if not self.is_acquiring:
             return None
         try:
-            # Oldest frame first, so frames come in order and none is skipped here.
-            frame, frames_per_second, _frame_count = self._cam.poll_frame(
+            # Oldest frame first, so frames come in order.
+            frame, frames_per_second, frame_count = self._cam.poll_frame(
                 timeout_ms=int(FRAME_TIMEOUT_S * 1000), oldestFrame=True, copyData=True
             )
         except RuntimeError as error:
@@ -470,6 +523,21 @@ class Prime95B(Camera):
                 return None
             raise
         self._settings["frame_rate_hz"].value = float(frames_per_second)
+
+        # frame_count is the driver's count of frames received from the camera.
+        # A jump of more than one means the driver buffer was full and frames
+        # were thrown away before we could read them.
+        if self._last_frame_count > 0 and frame_count > self._last_frame_count + 1:
+            self.frames_lost += frame_count - self._last_frame_count - 1
+        self._last_frame_count = frame_count
+
+        self.last_frame_info = {"camera_frame_number": int(frame_count)}
+        if self._has_metadata and "meta_data" in frame:
+            header = frame["meta_data"]["frame_header"]
+            # The camera's own frame number, and the time of the start of the
+            # exposure on the camera clock (picoseconds, about 20 us accurate).
+            self.last_frame_info["camera_frame_number"] = int(header["frameNr"])
+            self.last_frame_info["camera_time_s"] = header["timestampBofPs"] * 1e-12
         # pixel_data has shape (height, width).
         return np.asarray(frame["pixel_data"], dtype=np.uint16)
 

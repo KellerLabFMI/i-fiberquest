@@ -27,6 +27,7 @@ A recording makes four files in config.save_folder:
     <name>.pii          camera settings and number of frames saved
     <name>_rois.csv     the ROIs used
     <name>_traces.csv   mean of each ROI for every saved frame
+    <name>_frames.csv   per frame: arrival time, camera frame number, camera time
 
 How it works: one thread reads every frame from the camera. During a recording
 it hands each frame to a second thread that writes the files. The display only
@@ -154,7 +155,8 @@ class Recorder:
                 "recording": self._recording,
                 "stack_name": self._stack_name,
                 "frames_saved": self._frames_saved,
-                "frames_dropped": self._frames_dropped,
+                # Lost on our side (could not be saved) plus lost inside the camera driver.
+                "frames_dropped": self._frames_dropped + self.camera.frames_lost,
                 "error": self._error,
             }
         if status["running"] and len(times) >= 2 and times[-1] > times[0]:
@@ -219,6 +221,7 @@ class Recorder:
         trace_writer = files.TraceWriter(
             save_folder / f"{name}_traces.csv", [roi.name for roi in rois]
         )
+        frame_log_writer = files.FrameLogWriter(save_folder / f"{name}_frames.csv")
 
         with self._lock:
             self._rois = rois
@@ -229,7 +232,7 @@ class Recorder:
         self._write_queue = queue.Queue()
         self._writer_thread = threading.Thread(
             target=self._writer_loop,
-            args=(pid_writer, trace_writer, pii_path, rois, trigger_mode),
+            args=(pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode),
             name="zapmap-writer",
         )
         self._recording = True
@@ -302,6 +305,8 @@ class Recorder:
                 frame = self.camera.get_frame()
                 if frame is None:
                     continue
+                arrival_time = time.perf_counter()
+                frame_info = dict(self.camera.last_frame_info)
                 frame_number += 1
 
                 # 1. Saving comes first and does not wait for anything else.
@@ -309,7 +314,7 @@ class Recorder:
                     if max_waiting_frames is None:
                         max_waiting_frames = max(10, int(MAX_WAITING_FRAMES_BYTES / frame.nbytes))
                     if self._write_queue.qsize() < max_waiting_frames and self._error is None:
-                        self._write_queue.put((frame_number, frame))
+                        self._write_queue.put((frame, arrival_time, frame_info))
                     else:
                         # The frame truly cannot be saved: the disk is too slow or writing failed.
                         with self._lock:
@@ -339,7 +344,9 @@ class Recorder:
             with self._lock:
                 self._running = False
 
-    def _writer_loop(self, pid_writer, trace_writer, pii_path, rois, trigger_mode):
+    def _writer_loop(
+        self, pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode
+    ):
         """Write every frame from the queue to the files, then close them."""
         failed = False
         try:
@@ -353,8 +360,9 @@ class Recorder:
                         self._frames_dropped += 1
                     continue
                 try:
-                    _frame_number, frame = item
+                    frame, arrival_time, frame_info = item
                     pid_writer.write(frame)
+                    frame_log_writer.write(pid_writer.n_frames, arrival_time, frame_info)
                     # The frame column is the position in the .pid file, counted from 1.
                     trace_writer.write(pid_writer.n_frames, roi_means(frame, rois))
                     with self._lock:
@@ -363,7 +371,7 @@ class Recorder:
                     failed = True
                     self._set_error(f"Writing stopped: {error}")
         finally:
-            for close in (pid_writer.close, trace_writer.close):
+            for close in (pid_writer.close, trace_writer.close, frame_log_writer.close):
                 try:
                     close()
                 except Exception as error:
