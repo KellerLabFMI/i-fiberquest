@@ -662,6 +662,13 @@ class Prime95B(Camera):
         except Exception:
             self._has_metadata = False
 
+        # Readout time, reported by the camera in microseconds. Read before the
+        # start: after start_live nothing is asked from the camera except frames.
+        try:
+            self._settings["readout_ms"].value = f"{cam.readout_time / 1000:.3f}"
+        except Exception:
+            self._settings["readout_ms"].value = "not reported"
+
         self.frames_lost = 0
         self._last_frame_count = 0
         buffer_frames = self._driver_buffer_frames()
@@ -681,12 +688,7 @@ class Prime95B(Camera):
         self._trigger_mode = trigger_mode
         self._start_time = time.perf_counter()
         self._last_frame_time = None
-        log.info("Started. Camera status: %s", _try(cam.check_frame_status))
-        try:
-            # Reported by the camera in microseconds.
-            self._settings["readout_ms"].value = f"{cam.readout_time / 1000:.3f}"
-        except Exception:
-            self._settings["readout_ms"].value = "not reported"
+        log.info("Started.")
 
     def stop(self):
         if self.is_acquiring:
@@ -716,7 +718,14 @@ class Prime95B(Camera):
                 if waiting_for_trigger or time.perf_counter() - last < NOT_ACTIVE_PATIENCE_S:
                     time.sleep(0.005)
                     return None
-            raise RuntimeError(self._describe_failure(error)) from error
+            message = self._describe_failure(error)
+            # The acquisition is over: stop it, so settings can be changed and a
+            # new start is possible.
+            try:
+                self.stop()
+            except Exception as stop_error:
+                log.warning("Stopping after the failure also failed: %s", stop_error)
+            raise RuntimeError(message) from error
         self._last_frame_time = time.perf_counter()
         self._settings["frame_rate_hz"].value = float(frames_per_second)
 

@@ -360,6 +360,10 @@ class Recorder:
         except Exception as error:
             log.exception("Acquisition stopped after %d frames", frame_number)
             self._set_error(f"Acquisition stopped: {error}")
+            try:
+                self.camera.stop()  # so the camera is not left marked as running
+            except Exception:
+                log.exception("Stopping the camera after the error failed")
         finally:
             if self._recording:
                 self._write_queue.put(None)  # tells the writer to finish and close the files

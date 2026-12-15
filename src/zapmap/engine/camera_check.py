@@ -11,6 +11,7 @@ fails shows which setting is the problem. The last try runs the zapmap camera
 code itself. Everything is also written to logs/camera_check.txt; send that file.
 """
 
+import threading
 import time
 import traceback
 
@@ -36,44 +37,58 @@ def report(label, function):
         say(f"  {label}: (not available: {error})")
 
 
-def try_live(cam, label, **start_arguments):
+def try_live(
+    cam, label, ask_status=True, read_in_other_thread=False, after_start=None, **start_arguments
+):
     """Start live, read some frames, stop. Returns True if frames arrived."""
     say(f"--- {label}")
     say(f"    start_live({start_arguments})")
-    n_frames = 0
-    statuses = []
-    try:
-        cam.start_live(**start_arguments)
+    statuses = []  # what the camera said, without repeats
+    frames = []  # (shape, frames per second, count) of every frame read
+
+    def note(text):
+        if not statuses or statuses[-1] != text:
+            statuses.append(text)
+
+    def read_frames():
         end = time.perf_counter() + WAIT_S
-        while n_frames < FRAMES_WANTED and time.perf_counter() < end:
-            try:
-                status = cam.check_frame_status()
-            except Exception as error:
-                status = f"status failed: {error}"
-            if not statuses or statuses[-1] != status:
-                statuses.append(status)
+        while len(frames) < FRAMES_WANTED and time.perf_counter() < end:
+            if ask_status:
+                try:
+                    note(cam.check_frame_status())
+                except Exception as error:
+                    note(f"status failed: {error}")
             try:
                 frame, fps, count = cam.poll_frame(timeout_ms=100)
-                n_frames += 1
-                last = (frame["pixel_data"].shape, float(fps), int(count))
+                frames.append((frame["pixel_data"].shape, float(fps), int(count)))
             except RuntimeError as error:
-                message = str(error)
-                if not statuses or statuses[-1] != f"poll: {message}":
-                    statuses.append(f"poll: {message}")
+                note(f"poll: {error}")
                 time.sleep(0.01)
+
+    try:
+        cam.start_live(**start_arguments)
+        if after_start is not None:
+            say(f"    asked right after the start: {after_start()}")
+        if read_in_other_thread:
+            # Like zapmap: the start happens in one thread and the reading in another.
+            thread = threading.Thread(target=read_frames)
+            thread.start()
+            thread.join()
+        else:
+            read_frames()
     except Exception:
-        say("    FAILED TO START:\n" + traceback.format_exc())
+        say("    FAILED:\n" + traceback.format_exc())
     finally:
         try:
             cam.finish()
         except Exception as error:
             say(f"    finish failed: {error}")
     say(f"    what the camera said, in order: {statuses}")
-    if n_frames > 0:
-        say(f"    OK: {n_frames} frames, last one (shape, frames per second, count) = {last}")
+    if frames:
+        say(f"    OK: {len(frames)} frames, last one (shape, frames per second, count) = {frames[-1]}")
     else:
         say("    NO FRAMES")
-    return n_frames > 0
+    return bool(frames)
 
 
 def main():
@@ -155,9 +170,18 @@ def main():
         def step_metadata():
             cam.metadata_enabled = True
 
+        def step_prime_locate_off():
+            if cam.check_param(constants.PARAM_CENTROIDS_ENABLED):
+                cam.set_param(constants.PARAM_CENTROIDS_ENABLED, False)
+
         exposure = {"exp_time": 5}  # milliseconds until the microsecond step
         results = []
-        results.append(("camera as it opens", try_live(cam, "1. camera as it opens", **exposure)))
+        label = "0. camera as it opens, only reading frames"
+        results.append((label, try_live(cam, label, ask_status=False, **exposure)))
+        label = "1. camera as it opens, also asking the status"
+        results.append((label, try_live(cam, label, **exposure)))
+        label = "1b. same, started and read from two different threads"
+        results.append((label, try_live(cam, label, read_in_other_thread=True, **exposure)))
         steps = [
             ("2. port, speed and gain", step_port_speed_gain),
             ("3. on-camera processing off", step_processing_off),
@@ -167,6 +191,7 @@ def main():
             ("7. internal trigger mode set by number", step_internal_trigger),
             ("8. exposure in microseconds", step_microseconds),
             ("9. frame metadata on", step_metadata),
+            ("9b. PrimeLocate off", step_prime_locate_off),
         ]
         for label, step in steps:
             try:
@@ -189,6 +214,13 @@ def main():
                     **exposure,
                 ),
             )
+        )
+        # On the first rig run (15 Dec 2026) steps 1 to 10 worked and the zapmap code
+        # did not. The zapmap code asked the camera for its readout time right after
+        # the start; this try does the same, to see if that stops the acquisition.
+        label = "10b. asking the readout time right after the start"
+        results.append(
+            (label, try_live(cam, label, after_start=lambda: cam.readout_time, **exposure))
         )
     finally:
         cam.close()
