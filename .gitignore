@@ -227,3 +227,6 @@ data/
 
 # zapmap log files
 logs/
+
+# zapmap fiber sets (belong to one rig)
+config/fiber_sets/

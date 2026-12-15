@@ -106,7 +106,7 @@ def read_pid(path):
 # --- .pii camera settings ----------------------------------------------------
 
 
-def write_pii(path, settings, n_frames, camera_model, trigger_mode="internal"):
+def write_pii(path, settings, n_frames, camera_model, trigger_mode="internal", fiber_set=""):
     """Write the camera settings text file (.wii style: [section], name = value).
 
     settings: a dictionary {name: value} or the list from camera.list_settings().
@@ -121,6 +121,7 @@ def write_pii(path, settings, n_frames, camera_model, trigger_mode="internal"):
         "camera_model": str(camera_model),
         "trigger_mode": str(trigger_mode),
         "frames_saved": str(int(n_frames)),
+        "fiber_set": str(fiber_set),  # name of the fiber set in use, "" if none
         "written": datetime.now().isoformat(timespec="seconds"),
     }
     for name, value in settings.items():

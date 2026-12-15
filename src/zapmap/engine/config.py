@@ -20,6 +20,8 @@ _FILE_HEADER = """\
 # stack_id_file:  text file holding the last used stackID (one number)
 # default_camera: simulated or prime95b
 # file_prefix:    file names are <file_prefix><stackID>, for example S1-T123
+# fiber_set_folder: where the named fiber sets (ROIs of a patch cable) are kept
+# fiber_set:      the fiber set that is loaded when the app starts
 # online_analysis: settings of the online analysis widgets, one block per widget
 """
 
@@ -30,6 +32,8 @@ class Config:
     stack_id_file: str
     default_camera: str = "simulated"
     file_prefix: str = "S1-T"
+    fiber_set_folder: str = str(REPO_ROOT / "config" / "fiber_sets")
+    fiber_set: str = ""  # name of the fiber set in use; "" means none
     # Settings of the online analysis widgets: {widget name: {setting name: value}}.
     online_analysis: dict = field(default_factory=dict)
 
@@ -58,6 +62,8 @@ def load_config(path=None):
         stack_id_file=_absolute(values.get("stack_id_file", "data/stackid.txt")),
         default_camera=str(values.get("default_camera", "simulated")),
         file_prefix=str(values.get("file_prefix", "S1-T")),
+        fiber_set_folder=_absolute(values.get("fiber_set_folder", "config/fiber_sets")),
+        fiber_set=str(values.get("fiber_set") or ""),
         online_analysis=dict(values.get("online_analysis") or {}),
     )
 
@@ -72,6 +78,8 @@ def save_config(config, path=None):
         "stack_id_file": str(config.stack_id_file),
         "default_camera": str(config.default_camera),
         "file_prefix": str(config.file_prefix),
+        "fiber_set_folder": str(config.fiber_set_folder),
+        "fiber_set": str(config.fiber_set),
         "online_analysis": config.online_analysis,
     }
     with open(path, "w", encoding="utf-8") as f:

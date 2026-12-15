@@ -184,10 +184,15 @@ class RemoteRecorder:
     def start_preview(self):
         return self._link.call("recorder", "start_preview")
 
-    def start_recording(self, rois, trigger_mode="internal", n_frames=None):
+    def start_recording(self, rois, trigger_mode="internal", n_frames=None, fiber_set=""):
         self._link.call("recorder", "set_config", self.config)
         return self._link.call(
-            "recorder", "start_recording", list(rois), trigger_mode=trigger_mode, n_frames=n_frames
+            "recorder",
+            "start_recording",
+            list(rois),
+            trigger_mode=trigger_mode,
+            n_frames=n_frames,
+            fiber_set=fiber_set,
         )
 
     def stop(self):

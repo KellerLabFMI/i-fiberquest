@@ -10,6 +10,7 @@ The window only shows what the engine reports and sends commands to it.
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from zapmap.engine import fiber_sets
 from zapmap.engine.camera import CAMERA_NAMES
 from zapmap.engine.config import save_config
 from zapmap.engine.engine_process import EngineProcess
@@ -45,7 +46,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.experiment_running = False  # an experiment we started and have not tidied up
         self.planned_frames = None  # length of the current or last experiment
 
-        self.image_view = ImageView()
+        self.image_view = ImageView(config.fiber_set_folder)
         self.trace_view = TraceView()
         self.image_view.rois_changed.connect(self.on_rois_changed)
         # A color picked in trace mode goes to the image view, which owns the ROIs.
@@ -71,6 +72,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 lambda on, name=widget.settings_name: self.save_online_analysis(name, {"on": on})
             )
         self.update_camera_offset()
+
+        # Show the fiber set used last, so a shift of the fibers is seen at once.
+        if config.fiber_set in fiber_sets.list_fiber_sets(config.fiber_set_folder):
+            self.image_view.open_fiber_set(config.fiber_set)
+        self.image_view.fiber_set_changed.connect(self.on_fiber_set_changed)
 
         self.image_view.set_saturation_level(self.camera.max_value)
         self.update_duration_label()
@@ -318,6 +324,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.recorder.set_rois(rois)
         self.trace_view.set_rois(rois)
 
+    def on_fiber_set_changed(self, name):
+        """Remember the fiber set in use, so it is loaded at the next start."""
+        self.config.fiber_set = name
+        try:
+            save_config(self.config)
+        except OSError as error:
+            QtWidgets.QMessageBox.warning(self, "Fiber set", str(error))
+
     def on_roi_colors_changed(self):
         # Only the colors changed: nothing is recomputed and no trace is reset.
         self.trace_view.set_roi_colors([roi.color for roi in self.image_view.get_rois()])
@@ -333,7 +347,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def start_experiment(self):
         n_frames = self.frames_spin.value()
         try:
-            self.recorder.start_recording(self.image_view.get_rois(), n_frames=n_frames)
+            self.recorder.start_recording(
+                self.image_view.get_rois(),
+                n_frames=n_frames,
+                fiber_set=self.image_view.fiber_set_label(),
+            )
         except Exception as error:
             QtWidgets.QMessageBox.warning(self, "Experiment", str(error))
         else:

@@ -196,8 +196,10 @@ class Recorder:
         self._frames_to_record = None
         self._start_acquisition("internal")
 
-    def start_recording(self, rois, trigger_mode="internal", n_frames=None):
+    def start_recording(self, rois, trigger_mode="internal", n_frames=None, fiber_set=""):
         """Start saving a new recording. Returns the stack name, for example "S1-T12".
+
+        fiber_set: name of the fiber set the ROIs come from; written to the .pii.
 
         n_frames: stop by itself after this many frames. None records until stop().
         trigger_mode: "internal" (camera clock) or "external" (NI board, not built yet).
@@ -234,7 +236,9 @@ class Recorder:
 
         # Open all files first; the camera starts only if that worked.
         files.save_rois(save_folder / f"{name}_rois.csv", rois)
-        files.write_pii(pii_path, self.camera.list_settings(), 0, self.camera.model, trigger_mode)
+        files.write_pii(
+            pii_path, self.camera.list_settings(), 0, self.camera.model, trigger_mode, fiber_set
+        )
         pid_writer = files.PidWriter(pid_path)
         trace_writer = files.TraceWriter(
             save_folder / f"{name}_traces.csv", [roi.name for roi in rois]
@@ -250,7 +254,9 @@ class Recorder:
         self._write_queue = queue.Queue()
         self._writer_thread = threading.Thread(
             target=self._writer_loop,
-            args=(pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode),
+            args=(
+                pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode, fiber_set
+            ),
             name="zapmap-writer",
         )
         self._recording = True
@@ -371,7 +377,7 @@ class Recorder:
                 self._running = False
 
     def _writer_loop(
-        self, pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode
+        self, pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode, fiber_set
     ):
         """Write every frame from the queue to the files, then close them."""
         failed = False
@@ -411,6 +417,7 @@ class Recorder:
                     pid_writer.n_frames,
                     self.camera.model,
                     trigger_mode,
+                    fiber_set,
                 )
             except Exception as error:
                 self._set_error(f"Writing the .pii file failed: {error}")
