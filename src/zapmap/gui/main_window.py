@@ -10,9 +10,9 @@ The window only shows what the engine reports and sends commands to it.
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from zapmap.engine.camera import CAMERA_NAMES, create_camera
+from zapmap.engine.camera import CAMERA_NAMES
 from zapmap.engine.config import save_config
-from zapmap.engine.recording import Recorder
+from zapmap.engine.engine_process import EngineProcess
 from zapmap.gui import theme
 from zapmap.gui.app_settings_dialog import AppSettingsDialog
 from zapmap.gui.camera_settings_dialog import CameraSettingsDialog
@@ -27,13 +27,15 @@ CAMERA_LABELS = {"simulated": "Simulated", "prime95b": "Prime 95B"}
 
 
 class MainWindow(QtWidgets.QMainWindow):
-    def __init__(self, config, camera, camera_name):
+    def __init__(self, config, engine, camera_name):
+        """engine: an EngineProcess. The camera and the saving run in that process."""
         super().__init__()
         self.setWindowTitle("zapmap")
         self.config = config
-        self.camera = camera
+        self.engine = engine
+        self.camera = engine.camera
         self.camera_name = camera_name
-        self.recorder = Recorder(camera, config)
+        self.recorder = engine.recorder
         self.last_frame = None
         self.is_recording = False
         self.experiment_running = False  # an experiment we started and have not tidied up
@@ -186,8 +188,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.recorder.stop()
         try:
-            new_camera = create_camera(new_name)
-            new_camera.open()
+            new_engine = EngineProcess(new_name, self.config)
         except Exception as error:
             # For example the camera driver is not installed. Keep the old camera.
             QtWidgets.QMessageBox.warning(self, "Camera", str(error))
@@ -195,10 +196,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.update_status()
             return
 
-        self.recorder.close()  # also closes the old camera
-        self.camera = new_camera
+        self.engine.close()  # also closes the old camera
+        self.engine = new_engine
+        self.camera = new_engine.camera
         self.camera_name = new_name
-        self.recorder = Recorder(self.camera, self.config)
+        self.recorder = new_engine.recorder
         self.last_frame = None
         self.image_view.set_saturation_level(self.camera.max_value)
         self.update_duration_label()
@@ -356,5 +358,5 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
-        self.recorder.close()  # stops acquisition and closes the camera
+        self.engine.close()  # stops acquisition, closes the files and the camera
         event.accept()

@@ -32,6 +32,7 @@ Photometrics Prime 95B (PyVCAM, triggered by the NI board), Thorlabs GVS002 galv
 
 - The NI board is the master clock. The same board sends camera triggers and records aux, so movie and aux share one clock.
 - Writing the movie, writing aux and updating the display are three independent jobs. Only the display may skip data.
+- Raw data first: the camera and the file writing run in their own process (`engine/engine_process.py`). The GUI talks to it through `EngineProcess` and never touches the camera directly. Nothing the GUI does may be able to slow acquisition or saving.
 - Laser pulses go only in the dark gap of each frame. Refuse to start if exposure + readout + pulse do not fit. Details: `.claude/rules/timing-and-safety.md`.
 - Laser off on stop, on close, and on any error. Never exceed the max power from the config file.
 - Files must stay valid if a recording is stopped early.

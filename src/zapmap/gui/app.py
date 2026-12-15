@@ -4,34 +4,35 @@ import sys
 
 from PyQt6 import QtWidgets
 
-from zapmap.engine.camera import create_camera
+from zapmap.engine.engine_process import EngineProcess
 from zapmap.engine.config import load_config
 from zapmap.gui.main_window import MainWindow
 from zapmap.gui.theme import apply_theme
 
 
-def open_default_camera(config):
-    """Open the camera named in the config. Use the simulated one if that fails."""
+def start_engine(config):
+    """Start the acquisition process with the camera named in the config.
+
+    Uses the simulated camera if that one cannot be opened.
+    """
     name = config.default_camera
     try:
-        camera = create_camera(name)
-        camera.open()
+        engine = EngineProcess(name, config)
     except Exception as error:
         QtWidgets.QMessageBox.warning(
             None, "Camera", f"{error}\n\nUsing the simulated camera instead."
         )
         name = "simulated"
-        camera = create_camera(name)
-        camera.open()
-    return camera, name
+        engine = EngineProcess(name, config)
+    return engine, name
 
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
     apply_theme(app)  # before any window or plot is made
     config = load_config()
-    camera, camera_name = open_default_camera(config)
-    window = MainWindow(config, camera, camera_name)
+    engine, camera_name = start_engine(config)
+    window = MainWindow(config, engine, camera_name)
     window.show()
     sys.exit(app.exec())
 

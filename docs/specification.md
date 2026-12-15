@@ -140,6 +140,17 @@ First working version: camera, live view, ROIs, live traces and saving. No NI bo
 | StackID | Local counter file (default `data/stackid.txt`) until the shared path is known. Its location is set in the configuration file. No file lock yet. | Proposed |
 | Disk space check | A recording is refused with less than 5 GB free (the planned length is not known in this version). | Proposed |
 
+### 5.4 Raw data first: the acquisition process (Decided, 15 December 2026)
+
+Reading frames from the camera and writing them to disk must lose as few frames as possible. Everything else (image, traces, window) may lag.
+
+- The camera and the file writing run in their own process (`engine/engine_process.py`), started by the window. The window process only sends short commands and fetches the newest frame, trace samples and status.
+- The acquisition process has high priority on Windows.
+- Inside it, one thread reads every frame from the camera and a second thread writes the files. Frames wait in a queue (up to about 1 GB) if the disk is briefly slow.
+- If the window hangs, frames are still read and saved. If the window process dies, the acquisition process stops and closes the files, so they stay valid.
+- Measured with the simulated camera at 50 Hz, full frame, 9 ROIs, while the display side was kept fully busy for 6 s: with everything in one process 26 of 300 frames were recorded; with the separate process 300 of 300.
+- A script without a display can still use `Camera` and `Recorder` directly in one process.
+
 ## 6. Output files
 
 All files of one recording share one name and differ only in the extension, following the lab convention: `S1-T<stackID>.<ext>`.

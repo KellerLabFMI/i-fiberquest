@@ -61,7 +61,7 @@ MAX_WAITING_FRAMES_BYTES = 1e9
 MAX_TRACE_SAMPLES = 10000
 
 
-def _free_disk_gb(folder):
+def free_disk_gb(folder):
     """Free space on the disk that holds this folder (the folder may not exist yet)."""
     path = Path(folder).absolute()
     while not path.exists() and path != path.parent:
@@ -87,6 +87,7 @@ class Recorder:
         self._rois_version = 0  # goes up when the ROIs change
         self._trace_samples = deque(maxlen=MAX_TRACE_SAMPLES)  # (frame number, values)
         self._latest_frame = None
+        self._latest_frame_id = 0  # goes up by one with every frame, never reset
         self._frame_times = deque(maxlen=50)  # arrival times, for the measured frame rate
 
         self._running = False
@@ -114,6 +115,20 @@ class Recorder:
         """Newest frame (uint16 array) or None. Do not change the array."""
         with self._lock:
             return self._latest_frame
+
+    def latest_frame_if_newer(self, known_id):
+        """Return (frame id, frame) if there is a frame newer than known_id, else None.
+
+        Lets a display in another process fetch a frame only when it has changed.
+        """
+        with self._lock:
+            if self._latest_frame is None or self._latest_frame_id == known_id:
+                return None
+            return self._latest_frame_id, self._latest_frame
+
+    def set_config(self, config):
+        """Use a new configuration (save folder, stackID file) from the next recording on."""
+        self.config = config
 
     def new_trace_samples(self):
         """Return (frame_numbers, values) with all samples since the last call.
@@ -146,7 +161,7 @@ class Recorder:
             status["frame_rate_hz"] = (len(times) - 1) / (times[-1] - times[0])
         else:
             status["frame_rate_hz"] = 0.0
-        status["disk_free_gb"] = _free_disk_gb(self.config.save_folder)
+        status["disk_free_gb"] = free_disk_gb(self.config.save_folder)
         return status
 
     # --- start and stop ------------------------------------------------------
@@ -180,7 +195,7 @@ class Recorder:
             save_folder.mkdir(parents=True, exist_ok=True)
         except OSError as error:
             raise RuntimeError(f"Cannot reach the save folder {save_folder}. ({error})") from error
-        free_gb = _free_disk_gb(save_folder)
+        free_gb = free_disk_gb(save_folder)
         if free_gb < MIN_FREE_DISK_GB:
             raise RuntimeError(
                 f"Not enough free disk space in {save_folder}: {free_gb:.1f} GB free, "
@@ -307,6 +322,7 @@ class Recorder:
                 means = roi_means(frame, rois)
                 with self._lock:
                     self._latest_frame = frame
+                    self._latest_frame_id += 1
                     self._frame_times.append(time.perf_counter())
                     if rois_version == self._rois_version:  # ROIs did not change meanwhile
                         self._trace_samples.append((frame_number, means))

@@ -20,7 +20,7 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
 
     from PyQt6 import QtWidgets
 
-    from zapmap.engine.camera import create_camera
+    from zapmap.engine.engine_process import EngineProcess
     from zapmap.engine.config import Config
     from zapmap.engine.traces import Roi
     from zapmap.gui.main_window import MainWindow
@@ -34,9 +34,9 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         stack_id_file=str(tmp_path / "stackid.txt"),
         default_camera="simulated",
     )
-    camera = create_camera("simulated")
-    camera.open()
-    window = MainWindow(config, camera, "simulated")
+    engine = EngineProcess("simulated", config)
+    camera = engine.camera
+    window = MainWindow(config, engine, "simulated")
     window.show()
     try:
         image_view = window.image_view
@@ -131,4 +131,4 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         window.close()
         process_events_for(app, 0.1)
 
-    assert not camera.is_open
+    assert not engine.is_alive()
