@@ -87,6 +87,7 @@ class Recorder:
         self._rois = []  # ROIs for the live traces
         self._rois_version = 0  # goes up when the ROIs change
         self._trace_samples = deque(maxlen=MAX_TRACE_SAMPLES)  # (frame number, values)
+        self._stim_events = deque(maxlen=MAX_TRACE_SAMPLES)  # (frame number, power)
         self._latest_frame = None
         self._latest_frame_id = 0  # goes up by one with every frame, never reset
         self._frame_times = deque(maxlen=50)  # arrival times, for the measured frame rate
@@ -146,6 +147,18 @@ class Recorder:
         frame_numbers = np.array([number for number, _values in samples], dtype=int)
         values = np.array([values for _number, values in samples], dtype=float)
         return frame_numbers, values.reshape(len(samples), n_rois)
+
+    def new_stim_events(self):
+        """Return the stimulations started since the last call, for the display.
+
+        A list of (frame_number, power in mW). frame_number counts like in
+        new_trace_samples. For now only the simulated camera reports any; later
+        they will come from the protocol that runs on the NI board.
+        """
+        with self._lock:
+            events = list(self._stim_events)
+            self._stim_events.clear()
+        return events
 
     def status(self):
         with self._lock:
@@ -251,6 +264,7 @@ class Recorder:
             self.camera.open()
         with self._lock:
             self._trace_samples.clear()
+            self._stim_events.clear()
             self._frame_times.clear()
             self._latest_frame = None
             self._frames_saved = 0
@@ -333,6 +347,8 @@ class Recorder:
                     self._frame_times.append(time.perf_counter())
                     if rois_version == self._rois_version:  # ROIs did not change meanwhile
                         self._trace_samples.append((frame_number, means))
+                    if "stim" in frame_info:
+                        self._stim_events.append((frame_number, frame_info["stim"]))
 
                 # 3. A recording with a fixed length ends by itself.
                 if self._recording and self._frames_to_record is not None:

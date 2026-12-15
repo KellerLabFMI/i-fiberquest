@@ -3,7 +3,7 @@
 The default file is config/zapmap.yaml in the repository root.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -20,6 +20,7 @@ _FILE_HEADER = """\
 # stack_id_file:  text file holding the last used stackID (one number)
 # default_camera: simulated or prime95b
 # file_prefix:    file names are <file_prefix><stackID>, for example S1-T123
+# online_analysis: settings of the online analysis widgets, one block per widget
 """
 
 
@@ -29,6 +30,8 @@ class Config:
     stack_id_file: str
     default_camera: str = "simulated"
     file_prefix: str = "S1-T"
+    # Settings of the online analysis widgets: {widget name: {setting name: value}}.
+    online_analysis: dict = field(default_factory=dict)
 
 
 def _absolute(path_text):
@@ -55,6 +58,7 @@ def load_config(path=None):
         stack_id_file=_absolute(values.get("stack_id_file", "data/stackid.txt")),
         default_camera=str(values.get("default_camera", "simulated")),
         file_prefix=str(values.get("file_prefix", "S1-T")),
+        online_analysis=dict(values.get("online_analysis") or {}),
     )
 
 
@@ -68,6 +72,7 @@ def save_config(config, path=None):
         "stack_id_file": str(config.stack_id_file),
         "default_camera": str(config.default_camera),
         "file_prefix": str(config.file_prefix),
+        "online_analysis": config.online_analysis,
     }
     with open(path, "w", encoding="utf-8") as f:
         f.write(_FILE_HEADER)

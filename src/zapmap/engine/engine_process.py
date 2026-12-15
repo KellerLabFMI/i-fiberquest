@@ -202,6 +202,9 @@ class RemoteRecorder:
     def new_trace_samples(self):
         return self._link.call("recorder", "new_trace_samples")
 
+    def new_stim_events(self):
+        return self._link.call("recorder", "new_stim_events")
+
     def status(self):
         status = self._link.call("recorder", "status")
         if self.config is not None:

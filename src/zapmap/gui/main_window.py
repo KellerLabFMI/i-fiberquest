@@ -17,6 +17,7 @@ from zapmap.gui import theme
 from zapmap.gui.app_settings_dialog import AppSettingsDialog
 from zapmap.gui.camera_settings_dialog import CameraSettingsDialog
 from zapmap.gui.image_view import ImageView
+from zapmap.gui.online_analysis_dialog import OnlineAnalysisDialog
 from zapmap.gui.path_label import PathLabel
 from zapmap.gui.trace_view import TraceView
 
@@ -61,6 +62,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(central)
         self.build_menus()
         self.resize(1500, 850)
+        for widget in self.trace_view.bottom_widgets:
+            saved = self.config.online_analysis.get(widget.settings_name, {})
+            widget.apply_settings(saved)
+            widget.set_on(saved.get("on", True))
+            # name=... keeps the name of this turn of the loop.
+            widget.on_changed.connect(
+                lambda on, name=widget.settings_name: self.save_online_analysis(name, {"on": on})
+            )
+        self.update_camera_offset()
 
         self.image_view.set_saturation_level(self.camera.max_value)
         self.update_duration_label()
@@ -190,6 +200,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.settings_menu.addAction(
             theme.icon("settings"), "App settings...", self.edit_app_settings
         )
+        self.settings_menu.addAction(
+            theme.icon("activity"), "Online analysis...", self.edit_online_analysis
+        )
 
         self.camera_menu = self.menuBar().addMenu("Camera")
         camera_group = QtGui.QActionGroup(self)  # only one can be checked
@@ -230,6 +243,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.recorder = new_engine.recorder
         self.last_frame = None
         self.image_view.set_saturation_level(self.camera.max_value)
+        self.update_camera_offset()
         self.update_duration_label()
         self.on_rois_changed()
         self.update_status()
@@ -252,6 +266,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 break
 
         self.image_view.set_saturation_level(self.camera.max_value)
+        self.update_camera_offset()
         self.update_duration_label()
         if was_running:
             self.start_live()
@@ -271,6 +286,30 @@ class MainWindow(QtWidgets.QMainWindow):
         except OSError as error:
             QtWidgets.QMessageBox.warning(self, "App settings", str(error))
         self.update_status()
+
+    def edit_online_analysis(self):
+        """Settings of the online analysis widgets, kept in the configuration file."""
+        widgets = self.trace_view.bottom_widgets
+        dialog = OnlineAnalysisDialog(widgets, self)
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return
+        for widget in widgets:
+            values = dialog.changed_values().get(widget.settings_name)
+            if values:
+                widget.apply_settings(values)
+                self.save_online_analysis(widget.settings_name, values)
+
+    def save_online_analysis(self, settings_name, values):
+        """Keep settings of one online analysis panel in the configuration file."""
+        self.config.online_analysis.setdefault(settings_name, {}).update(values)
+        try:
+            save_config(self.config)
+        except OSError as error:
+            QtWidgets.QMessageBox.warning(self, "Online analysis", str(error))
+
+    def update_camera_offset(self):
+        # Used only by the online display (dF/F). The saved data stay raw.
+        self.trace_view.set_camera_offset(self.camera.get_setting("offset_counts"))
 
     # ----- commands -----
 
@@ -358,6 +397,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # The trace buffers fill in both modes.
         frame_numbers, values = self.recorder.new_trace_samples()
         self.trace_view.add_samples(frame_numbers, values)
+        self.trace_view.add_stim_events(self.recorder.new_stim_events())
 
         self.update_status()
 

@@ -169,6 +169,13 @@ class SimulatedCamera(Camera):
     BACKGROUND_LEVEL = 100
     NOISE_SD = 5
     N_NOISE_IMAGES = 8
+    # Simulated stimulation: every STIM_EVERY_FRAMES frames the first fibers get a
+    # response that grows with the power and is smaller from fiber to fiber.
+    STIM_EVERY_FRAMES = 100
+    STIM_FIBER_GAINS = [1.0, 0.6, 0.3, 0.1]
+    STIM_POWERS_MW = [1.0, 2.0, 5.0]
+    STIM_RESPONSE_PER_MW = 0.03  # fraction of the fiber brightness
+    STIM_DECAY_S = 0.4
 
     def __init__(self):
         super().__init__()
@@ -184,6 +191,13 @@ class SimulatedCamera(Camera):
             Setting("roi_height", "ROI height", "int", self.SENSOR_HEIGHT, 1, self.SENSOR_HEIGHT, unit="px")
         )
         self._add_setting(Setting("bit_depth", "Bit depth", "int", 16, unit="bit", read_only=True))
+        # Signal the camera adds to every pixel even in the dark. It is subtracted
+        # before dF/F is computed for the online display. It does not change the saved data.
+        self._add_setting(
+            Setting("offset_counts", "Bias offset", "int", self.BACKGROUND_LEVEL, 0, 65535, unit="counts")
+        )
+        # Stand-in for the laser until the NI board exists: see _simulated_stimulation.
+        self._add_setting(Setting("simulated_stim", "Simulated stimulation", "bool", True))
 
         self._rng = np.random.default_rng()
         self._make_fibers()
@@ -200,6 +214,7 @@ class SimulatedCamera(Camera):
         self._sine_hz = self._rng.uniform(0.05, 0.5, (2, self.N_FIBERS))
         self._sine_phase = self._rng.uniform(0, 2 * np.pi, (2, self.N_FIBERS))
         self._transient = np.zeros(self.N_FIBERS)
+        self._stim_response = np.zeros(self.N_FIBERS)
 
     # --- open / close --------------------------------------------------------
 
@@ -232,6 +247,7 @@ class SimulatedCamera(Camera):
 
         self._prepare_images()
         self._frame_index = 0
+        self._stim_response[:] = 0
         self.frames_lost = 0
         self._next_frame_time = time.perf_counter() + self._frame_period_s
         self.is_acquiring = True
@@ -299,7 +315,26 @@ class SimulatedCamera(Camera):
         starts = self._rng.random(self.N_FIBERS) < 0.2 * self._frame_period_s
         self._transient[starts] += 0.5
 
-        return self._fiber_brightness * (1.0 + sines + noise + self._transient)
+        self._stim_response *= np.exp(-self._frame_period_s / self.STIM_DECAY_S)
+        return self._fiber_brightness * (
+            1.0 + sines + noise + self._transient + self._stim_response
+        )
+
+    def _simulated_stimulation(self):
+        """Now and then pretend that the laser stimulated the mouse.
+
+        Returns the power in mW if a stimulation starts at this frame, else None.
+        The powers take turns.
+        """
+        if not self.get_setting("simulated_stim"):
+            return None
+        if self._frame_index == 0 or self._frame_index % self.STIM_EVERY_FRAMES != 0:
+            return None
+        count = self._frame_index // self.STIM_EVERY_FRAMES - 1
+        power = self.STIM_POWERS_MW[count % len(self.STIM_POWERS_MW)]
+        gains = np.array(self.STIM_FIBER_GAINS)
+        self._stim_response[: len(gains)] += self.STIM_RESPONSE_PER_MW * power * gains
+        return power
 
     def get_frame(self):
         if not self.is_acquiring:
@@ -318,6 +353,7 @@ class SimulatedCamera(Camera):
             self._next_frame_time + self._frame_period_s, time.perf_counter()
         )
 
+        stim = self._simulated_stimulation()
         signals = self._fiber_signals(self._frame_index * self._frame_period_s)
         frame = self._noise_images[self._rng.integers(self.N_NOISE_IMAGES)].copy()
         for fiber_image, signal in zip(self._fiber_images, signals):
@@ -331,6 +367,8 @@ class SimulatedCamera(Camera):
             "camera_frame_number": self._frame_index,
             "camera_time_s": self._frame_index * self._frame_period_s,
         }
+        if stim is not None:
+            self.last_frame_info["stim"] = stim  # power (mW) of the stimulation starting now
         return np.clip(frame, 0, self.max_value).astype(np.uint16)
 
 
@@ -399,6 +437,9 @@ class Prime95B(Camera):
     model = "Photometrics Prime 95B"
     max_value = 65535
 
+    # The manual gives a factory bias level of about 100 counts. Measure it with a
+    # dark frame on the rig and change the "Bias offset" setting if it differs.
+    FACTORY_BIAS_OFFSET = 100
     SENSOR_WIDTH = 1200
     SENSOR_HEIGHT = 1200
 
@@ -425,6 +466,11 @@ class Prime95B(Camera):
         self._add_setting(Setting("speed", "Speed index", "int", 0, 0, 10))
         self._add_setting(Setting("gain", "Gain index", "int", 1, 1, 10))
         self._add_setting(Setting("bit_depth", "Bit depth", "int", 16, unit="bit", read_only=True))
+        # Signal the camera adds to every pixel even in the dark. It is subtracted
+        # before dF/F is computed for the online display. It does not change the saved data.
+        self._add_setting(
+            Setting("offset_counts", "Bias offset", "int", self.FACTORY_BIAS_OFFSET, 0, 65535, unit="counts")
+        )
         # Information the camera reports at start. Shown in the form and written to the .pii.
         for name, label in [
             ("speed_name", "Speed"),

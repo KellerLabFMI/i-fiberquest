@@ -76,7 +76,7 @@ class TraceView(QtWidgets.QWidget):
         self.bottom_combo.currentIndexChanged.connect(self.bottom_stack.setCurrentIndex)
 
         bottom_header = QtWidgets.QHBoxLayout()
-        bottom_header.addWidget(QtWidgets.QLabel("Bottom panel"))
+        bottom_header.addWidget(QtWidgets.QLabel("Online analysis"))
         bottom_header.addWidget(self.bottom_combo)
         bottom_header.addStretch()
         bottom_panel = QtWidgets.QWidget()
@@ -109,6 +109,7 @@ class TraceView(QtWidgets.QWidget):
         splitter.addWidget(bottom_panel)
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 1)
+        splitter.setSizes([600, 300])  # the big plot gets two thirds at the start
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -195,6 +196,7 @@ class TraceView(QtWidgets.QWidget):
         self.values = np.zeros((0, len(rois)), dtype=np.float64)
         for widget in self.bottom_widgets:
             widget.reset(self.roi_names)
+        self.update_bottom_roi_display()
         # The notice if there are no ROIs, the plot otherwise.
         self.plot_stack.setCurrentIndex(1 if rois else 0)
         self.redraw()
@@ -211,6 +213,21 @@ class TraceView(QtWidgets.QWidget):
         for index, curve in enumerate(self.curves):
             curve.setPen(self.trace_pen(index))
             self.roi_list.set_row_color(index, self.roi_colors[index])
+        self.update_bottom_roi_display()
+
+    def update_bottom_roi_display(self):
+        for widget in self.bottom_widgets:
+            widget.set_roi_display(self.roi_colors, self.hidden_names)
+
+    def set_camera_offset(self, offset):
+        for widget in self.bottom_widgets:
+            widget.set_camera_offset(offset)
+
+    def add_stim_events(self, events):
+        """Stimulations that started: a list of (frame_number, power)."""
+        if events:
+            for widget in self.bottom_widgets:
+                widget.add_stim_events(events)
 
     def on_visibility_toggled(self, row, visible):
         """Show or hide one trace. The ROI is still measured and saved."""
@@ -220,6 +237,7 @@ class TraceView(QtWidgets.QWidget):
         else:
             self.hidden_names.add(name)
         self.curves[row].setVisible(visible)
+        self.update_bottom_roi_display()
         self.redraw()
 
     def add_samples(self, frame_numbers, values):
@@ -245,7 +263,7 @@ class TraceView(QtWidgets.QWidget):
         self.values = self.values[-BUFFER_LENGTH:]
 
         for widget in self.bottom_widgets:
-            widget.add_samples(frame_numbers, values, self.roi_names)
+            widget.add_samples(frame_numbers, values)
         self.redraw()
 
     # ----- display -----
