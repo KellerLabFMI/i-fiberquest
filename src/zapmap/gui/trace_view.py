@@ -124,8 +124,10 @@ class TraceView(QtWidgets.QWidget):
                     theme.ACTIVE_THEME.background_roi, style=QtCore.Qt.PenStyle.DashLine
                 )
             else:
-                pen = pg.mkPen(theme.trace_color(index), width=1.5)
-            self.curves.append(self.plot.plot(pen=pen, name=roi.name))
+                pen = pg.mkPen(theme.trace_color(index), width=1)
+            # Thin lines without smoothing: thick or smoothed lines take pyqtgraph so
+            # long to draw that the display, and the simulated camera, slow down.
+            self.curves.append(self.plot.plot(pen=pen, name=roi.name, antialias=False))
 
         self.frame_numbers = np.zeros(0, dtype=np.int64)
         self.values = np.zeros((0, len(rois)), dtype=np.float64)
