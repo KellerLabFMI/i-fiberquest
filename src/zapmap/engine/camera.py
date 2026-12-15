@@ -40,6 +40,9 @@ class Setting:
     choices: list = None  # allowed values, for type "choice"
     unit: str = ""
     read_only: bool = False
+    # Hidden settings are not shown in the settings window, but they are written
+    # to the .pii like all others.
+    hidden: bool = False
 
 
 class Camera:
@@ -111,6 +114,27 @@ class Camera:
                     + f" (got {value})."
                 )
         setting.value = value
+        if name in ("roi_width", "roi_height"):
+            self._centre_roi()
+
+    def _add_centred_roi_settings(self):
+        """ROI x and y: not chosen by the user, always computed (see _centre_roi)."""
+        for name, label in [("roi_x", "ROI x (computed)"), ("roi_y", "ROI y (computed)")]:
+            self._add_setting(Setting(name, label, "int", 0, unit="px", read_only=True, hidden=True))
+
+    def _centre_roi(self):
+        """Put the camera ROI in the middle of the sensor.
+
+        The centre of the field of view is the best part of the image, so the
+        user only chooses width and height. The corner is kept on an even pixel,
+        so it also falls on a whole pixel with binning 2.
+        """
+        if "roi_x" not in self._settings:
+            return
+        x = (self.SENSOR_WIDTH - self.get_setting("roi_width")) // 2
+        y = (self.SENSOR_HEIGHT - self.get_setting("roi_height")) // 2
+        self._settings["roi_x"].value = max(x - x % 2, 0)
+        self._settings["roi_y"].value = max(y - y % 2, 0)
 
     def _check_roi_fits(self, sensor_width, sensor_height):
         """Raise ValueError if the camera ROI does not fit on the sensor."""
@@ -186,14 +210,14 @@ class SimulatedCamera(Camera):
         self._add_setting(Setting("exposure_ms", "Exposure", "float", 10.0, 0.1, 10000.0, unit="ms"))
         self._add_setting(Setting("frame_rate_hz", "Frame rate", "float", 50.0, 0.1, 200.0, unit="Hz"))
         self._add_setting(Setting("binning", "Binning", "choice", 1, choices=[1, 2, 4]))
-        self._add_setting(Setting("roi_x", "ROI x", "int", 0, 0, self.SENSOR_WIDTH - 1, unit="px"))
-        self._add_setting(Setting("roi_y", "ROI y", "int", 0, 0, self.SENSOR_HEIGHT - 1, unit="px"))
+        self._add_centred_roi_settings()
         self._add_setting(
             Setting("roi_width", "ROI width", "int", self.SENSOR_WIDTH, 1, self.SENSOR_WIDTH, unit="px")
         )
         self._add_setting(
             Setting("roi_height", "ROI height", "int", self.SENSOR_HEIGHT, 1, self.SENSOR_HEIGHT, unit="px")
         )
+        self._centre_roi()
         self._add_setting(Setting("bit_depth", "Bit depth", "int", 16, unit="bit", read_only=True))
         # Signal the camera adds to every pixel even in the dark. It is subtracted
         # before dF/F is computed for the online display. It does not change the saved data.
@@ -427,7 +451,8 @@ class Prime95B(Camera):
 
     The default settings are the ones used in Teledyne Beacon on the rig
     (15 December 2026): port 0, speed 1 (100 MHz), gain 1 (HDR, 16 bit),
-    exposure 5 ms, region x 300, y 300, 600 x 600, no binning, clearing "Never".
+    exposure 5 ms, region 600 x 600 in the middle of the sensor (x 300, y 300),
+    no binning, clearing "Never".
 
     Internal trigger: the camera runs freely; one frame takes exposure plus
     readout, so the frame rate follows from the exposure and the camera ROI.
@@ -444,7 +469,7 @@ class Prime95B(Camera):
       settings on the rig, because the index numbers were not confirmed.
 
     Cooling (not tested on the camera yet): fan speed and sensor temperature
-    setpoint are settings, default fan "Low" and 0 degrees C. They are sent to
+    setpoint are settings, default fan "Medium" and 0 degrees C. They are sent to
     the camera when it is opened, when the setting is changed, and before every
     start, always while the camera is stopped. The fan choice "Off" of the
     camera is not offered: it is only for liquid cooling.
@@ -475,16 +500,22 @@ class Prime95B(Camera):
             Setting("frame_rate_hz", "Frame rate (measured)", "float", 0.0, unit="Hz", read_only=True)
         )
         self._add_setting(Setting("binning", "Binning", "choice", 1, choices=[1, 2, 4]))
-        self._add_setting(Setting("roi_x", "ROI x", "int", 300, 0, self.SENSOR_WIDTH - 1, unit="px"))
-        self._add_setting(Setting("roi_y", "ROI y", "int", 300, 0, self.SENSOR_HEIGHT - 1, unit="px"))
+        self._add_centred_roi_settings()
         self._add_setting(Setting("roi_width", "ROI width", "int", 600, 1, self.SENSOR_WIDTH, unit="px"))
         self._add_setting(Setting("roi_height", "ROI height", "int", 600, 1, self.SENSOR_HEIGHT, unit="px"))
+        self._centre_roi()
         # Port, speed and gain are index numbers in the camera's own tables, as
         # Beacon shows them: port 0 "CMOS", speed 1 "100 MHz", gain 1 "HDR (16bit)".
-        # Together they select the bit depth mode (12 or 16 bit on the Prime 95B).
-        self._add_setting(Setting("readout_port", "Readout port", "int", 0, 0, 10))
-        self._add_setting(Setting("speed", "Speed index", "int", 1, 0, 10))
-        self._add_setting(Setting("gain", "Gain index", "int", 1, 1, 10))
+        # Together they select the bit depth mode. The Prime 95B has 16 bit only
+        # with exactly these three values (camera check on the rig, 15 Dec 2026),
+        # and 16 bit is what we record, so they are fixed and not shown in the
+        # settings window. They are still written to the .pii.
+        for name, label, value in [
+            ("readout_port", "Readout port", 0),
+            ("speed", "Speed index", 1),
+            ("gain", "Gain index", 1),
+        ]:
+            self._add_setting(Setting(name, label, "int", value, read_only=True, hidden=True))
         self._add_setting(Setting("bit_depth", "Bit depth", "int", 16, unit="bit", read_only=True))
         # Signal the camera adds to every pixel even in the dark. It is subtracted
         # before dF/F is computed for the online display. It does not change the saved data.
@@ -492,7 +523,7 @@ class Prime95B(Camera):
             Setting("offset_counts", "Bias offset", "int", self.FACTORY_BIAS_OFFSET, 0, 65535, unit="counts")
         )
         # Cooling. Sent to the camera only while it is stopped (see _apply_cooling).
-        self._add_setting(Setting("fan_speed", "Fan speed", "choice", "Low", choices=list(self.FAN_SPEEDS)))
+        self._add_setting(Setting("fan_speed", "Fan speed", "choice", "Medium", choices=list(self.FAN_SPEEDS)))
         self._add_setting(
             Setting("temperature_setpoint_c", "Sensor temperature setpoint", "float", 0.0, -25.0, 25.0, unit="°C")
         )
@@ -543,6 +574,7 @@ class Prime95B(Camera):
             raise RuntimeError(f"Could not open the Photometrics camera: {error}") from error
 
         self.SENSOR_WIDTH, self.SENSOR_HEIGHT = self._cam.sensor_size
+        self._centre_roi()
         # Offer only the binning factors this camera has (the manual lists 1 and 2).
         if self._cam.binnings is not None:
             square = sorted({bin_x for bin_x, bin_y in self._cam.binnings if bin_x == bin_y})

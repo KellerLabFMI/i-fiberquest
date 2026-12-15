@@ -24,6 +24,8 @@ class SettingsForm(QtWidgets.QWidget):
         self.rows = {}
 
         for setting in settings:
+            if setting.hidden:
+                continue  # fixed or computed; only written to the .pii
             widget = self.make_widget(setting)
             widget.setEnabled(not setting.read_only)
             self.form_layout.addRow(setting.label, widget)

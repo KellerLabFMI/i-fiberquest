@@ -264,18 +264,45 @@ class MainWindow(QtWidgets.QMainWindow):
         if was_running:
             self.recorder.stop()
 
+        region_before = self.camera_region()
         for name, value in changed_values.items():
             try:
                 self.camera.set_setting(name, value)
             except ValueError as error:
                 QtWidgets.QMessageBox.warning(self, "Camera settings", str(error))
                 break
+        self.keep_rois_on_the_fibers(region_before, self.camera_region())
 
         self.image_view.set_saturation_level(self.camera.max_value)
         self.update_camera_offset()
         self.update_duration_label()
         if was_running:
             self.start_live()
+
+    def camera_region(self):
+        """Corner of the camera ROI on the sensor and the binning: (x, y, binning)."""
+        return (
+            self.camera.get_setting("roi_x"),
+            self.camera.get_setting("roi_y"),
+            self.camera.get_setting("binning"),
+        )
+
+    def keep_rois_on_the_fibers(self, before, after):
+        """Move the fiber ROIs so they stay on the same place of the sensor.
+
+        ROI positions are in pixels of the image. When the camera ROI or the
+        binning changes, the same fiber is at another pixel of the image.
+        """
+        if before == after:
+            return
+        old_x, old_y, old_binning = before
+        new_x, new_y, new_binning = after
+        rois = self.image_view.get_rois()
+        for roi in rois:
+            roi.x = (old_x + roi.x * old_binning - new_x) / new_binning
+            roi.y = (old_y + roi.y * old_binning - new_y) / new_binning
+            roi.radius = roi.radius * old_binning / new_binning
+        self.image_view.set_rois(rois)
 
     # ----- app settings -----
 

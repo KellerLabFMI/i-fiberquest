@@ -9,8 +9,6 @@ from zapmap.engine.camera import CAMERA_NAMES, TRIGGER_MODES, Setting, create_ca
 def small_fast_camera():
     camera = create_camera("simulated")
     camera.open()
-    camera.set_setting("roi_x", 200)
-    camera.set_setting("roi_y", 200)
     camera.set_setting("roi_width", 200)
     camera.set_setting("roi_height", 120)
     camera.set_setting("exposure_ms", 1)
@@ -109,10 +107,10 @@ def test_no_settings_change_while_acquiring():
 
 def test_start_refuses_bad_combinations():
     camera = small_fast_camera()
-    camera.set_setting("roi_x", 1100)  # 1100 + 200 is past the sensor edge
-    with pytest.raises(ValueError, match="ROI"):
-        camera.start()
-    camera.set_setting("roi_x", 0)
+    # The position of the camera ROI cannot be chosen: it is always centred.
+    with pytest.raises(ValueError):
+        camera.set_setting("roi_x", 0)
+    assert (camera.get_setting("roi_x"), camera.get_setting("roi_y")) == (500, 540)
     camera.set_setting("exposure_ms", 50)  # longer than 1/200 s
     with pytest.raises(ValueError, match="Exposure"):
         camera.start()
@@ -222,7 +220,15 @@ def test_prime95b_cooling_settings():
     from zapmap.engine.camera import Prime95B
 
     camera = Prime95B()
-    assert camera.get_setting("fan_speed") == "Low"
+    assert camera.get_setting("fan_speed") == "Medium"
+    # Port, speed and gain are fixed to the 16 bit mode and not shown.
+    hidden = [setting.name for setting in camera.list_settings() if setting.hidden]
+    assert hidden == ["roi_x", "roi_y", "readout_port", "speed", "gain"]
+    assert (camera.get_setting("roi_x"), camera.get_setting("roi_y")) == (300, 300)
+    camera.set_setting("roi_height", 200)
+    assert (camera.get_setting("roi_x"), camera.get_setting("roi_y")) == (300, 500)
+    camera.set_setting("roi_height", 600)
+
     assert camera.get_setting("temperature_setpoint_c") == 0.0
     assert "Off" not in camera.FAN_SPEEDS  # only for liquid cooling
 

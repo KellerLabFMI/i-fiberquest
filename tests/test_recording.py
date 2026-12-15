@@ -19,8 +19,6 @@ def recorder(tmp_path):
     camera = create_camera("simulated")
     camera.open()
     # Small and fast, so the test is quick. This part contains one fiber.
-    camera.set_setting("roi_x", 250)
-    camera.set_setting("roi_y", 250)
     camera.set_setting("roi_width", 100)
     camera.set_setting("roi_height", 80)
     camera.set_setting("exposure_ms", 1)

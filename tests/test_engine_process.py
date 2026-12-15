@@ -19,8 +19,6 @@ def engine(tmp_path):
     )
     engine = EngineProcess("simulated", config)
     # Small and fast, so the test is quick.
-    engine.camera.set_setting("roi_x", 250)
-    engine.camera.set_setting("roi_y", 250)
     engine.camera.set_setting("roi_width", 100)
     engine.camera.set_setting("roi_height", 80)
     engine.camera.set_setting("exposure_ms", 1)
