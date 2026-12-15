@@ -12,6 +12,11 @@ class AppSettingsDialog(QtWidgets.QDialog):
 
         self.save_folder_edit = QtWidgets.QLineEdit(str(config.save_folder))
         self.stack_id_file_edit = QtWidgets.QLineEdit(str(config.stack_id_file))
+        # Paths cannot be typed; they are changed only with the Browse buttons.
+        for edit in (self.save_folder_edit, self.stack_id_file_edit):
+            edit.setReadOnly(True)
+            edit.setToolTip(edit.text())
+            edit.textChanged.connect(edit.setToolTip)
         self.camera_combo = QtWidgets.QComboBox()
         self.camera_combo.addItems(CAMERA_NAMES)
         self.camera_combo.setCurrentText(config.default_camera)
