@@ -450,6 +450,10 @@ class Prime95B(Camera):
     # The manual gives a factory bias level of about 100 counts. Measure it with a
     # dark frame on the rig and change the "Bias offset" setting if it differs.
     FACTORY_BIAS_OFFSET = 100
+    # Readout time of one sensor row in microseconds, by bit depth. 16 bit was
+    # measured on the rig (12.336 ms for 600 rows). 12 bit is from the manual
+    # (12.5 ms for 1200 rows) and was not measured.
+    ROW_TIME_US = {16: 20.56, 12: 10.42}
     SENSOR_WIDTH = 1200
     SENSOR_HEIGHT = 1200
 
@@ -485,7 +489,7 @@ class Prime95B(Camera):
             ("expose_out_mode", "Expose out"),
             ("clear_mode", "Clearing"),
             ("post_processing", "On-camera processing"),
-            ("readout_ms", "Readout time (ms)"),
+            ("readout_ms", "Readout time (ms, computed from rows)"),
         ]:
             self._add_setting(Setting(name, label, "text", "not read yet", read_only=True))
 
@@ -662,12 +666,14 @@ class Prime95B(Camera):
         except Exception:
             self._has_metadata = False
 
-        # Readout time, reported by the camera in microseconds. Read before the
-        # start: after start_live nothing is asked from the camera except frames.
-        try:
-            self._settings["readout_ms"].value = f"{cam.readout_time / 1000:.3f}"
-        except Exception:
-            self._settings["readout_ms"].value = "not reported"
+        # Readout time: computed from the number of rows, not asked from the camera.
+        # NEVER read cam.readout_time while an acquisition runs: on the rig
+        # (15 Dec 2026) that stopped the acquisition at once ("Acquisition not
+        # active", no frames). Before the start the camera gives a wrong value
+        # (0.041 ms for 600 rows). Binning does not shorten the readout.
+        row_us = self.ROW_TIME_US.get(int(cam.bit_depth), self.ROW_TIME_US[16])
+        readout_ms = self.get_setting("roi_height") * row_us / 1000
+        self._settings["readout_ms"].value = f"{readout_ms:.3f}"
 
         self.frames_lost = 0
         self._last_frame_count = 0

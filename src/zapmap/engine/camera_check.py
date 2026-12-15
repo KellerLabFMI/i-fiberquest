@@ -43,12 +43,11 @@ def try_live(
     """Start live, read some frames, stop. Returns True if frames arrived."""
     say(f"--- {label}")
     say(f"    start_live({start_arguments})")
-    statuses = []  # what the camera said, without repeats
+    statuses = {}  # what the camera said, in order of first appearance -> how often
     frames = []  # (shape, frames per second, count) of every frame read
 
     def note(text):
-        if not statuses or statuses[-1] != text:
-            statuses.append(text)
+        statuses[text] = statuses.get(text, 0) + 1
 
     def read_frames():
         end = time.perf_counter() + WAIT_S
@@ -83,7 +82,8 @@ def try_live(
             cam.finish()
         except Exception as error:
             say(f"    finish failed: {error}")
-    say(f"    what the camera said, in order: {statuses}")
+    said = ", ".join(f"{text} ({count} times)" for text, count in statuses.items())
+    say(f"    what the camera said: {said}")
     if frames:
         say(f"    OK: {len(frames)} frames, last one (shape, frames per second, count) = {frames[-1]}")
     else:
@@ -215,10 +215,10 @@ def main():
                 ),
             )
         )
-        # On the first rig run (15 Dec 2026) steps 1 to 10 worked and the zapmap code
-        # did not. The zapmap code asked the camera for its readout time right after
-        # the start; this try does the same, to see if that stops the acquisition.
-        label = "10b. asking the readout time right after the start"
+        # This try is expected to FAIL: on the rig (15 Dec 2026) asking the camera
+        # for its readout time right after the start stopped the acquisition.
+        # zapmap did that at first; it no longer does.
+        label = "10b. asking the readout time right after the start (expected to fail)"
         results.append(
             (label, try_live(cam, label, after_start=lambda: cam.readout_time, **exposure))
         )
