@@ -190,6 +190,11 @@ QCheckBox::indicator:checked {{
 QLabel#dimLabel {{
     color: {theme.text_dim};
 }}
+QLabel#noticeLabel {{
+    color: {theme.text_dim};
+    font-size: {theme.font_size_pt + 3}pt;
+    padding: 12px;
+}}
 """
 
 

@@ -19,6 +19,9 @@ DEFAULT_SAMPLES_SHOWN = 1000
 
 
 class TraceView(QtWidgets.QWidget):
+    # Sent when the user asks to go to image mode to draw ROIs.
+    image_mode_requested = QtCore.pyqtSignal()
+
     def __init__(self):
         super().__init__()
         self.roi_names = []
@@ -52,7 +55,26 @@ class TraceView(QtWidgets.QWidget):
         bottom_layout.addWidget(self.bottom_stack)
 
         splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
-        splitter.addWidget(self.plot)
+        # Without ROIs there is nothing to plot. Show a notice in place of the plot.
+        notice_label = QtWidgets.QLabel(
+            "No ROIs yet.\nTraces appear here once there is at least one ROI on the image."
+        )
+        notice_label.setObjectName("noticeLabel")
+        notice_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        notice_button = QtWidgets.QPushButton("Add ROIs in Image mode")
+        notice_button.clicked.connect(self.image_mode_requested.emit)
+        notice = QtWidgets.QWidget()
+        notice_layout = QtWidgets.QVBoxLayout(notice)
+        notice_layout.addStretch()
+        notice_layout.addWidget(notice_label)
+        notice_layout.addWidget(notice_button, alignment=QtCore.Qt.AlignmentFlag.AlignCenter)
+        notice_layout.addStretch()
+
+        self.plot_stack = QtWidgets.QStackedWidget()
+        self.plot_stack.addWidget(notice)
+        self.plot_stack.addWidget(self.plot)
+
+        splitter.addWidget(self.plot_stack)
         splitter.addWidget(bottom_panel)
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 1)
@@ -133,6 +155,8 @@ class TraceView(QtWidgets.QWidget):
         self.values = np.zeros((0, len(rois)), dtype=np.float64)
         for widget in self.bottom_widgets:
             widget.reset(self.roi_names)
+        # The notice if there are no ROIs, the plot otherwise.
+        self.plot_stack.setCurrentIndex(1 if rois else 0)
         self.redraw()
 
     def add_samples(self, frame_numbers, values):

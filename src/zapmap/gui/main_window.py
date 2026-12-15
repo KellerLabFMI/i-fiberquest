@@ -144,6 +144,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.mode_stack.addWidget(self.image_view)
         self.mode_stack.addWidget(self.trace_view)
         self.mode_buttons.idClicked.connect(self.mode_stack.setCurrentIndex)
+        # The "no ROIs" notice in trace mode has a button that leads to image mode.
+        self.trace_view.image_mode_requested.connect(self.image_mode_button.click)
 
         switch_row = QtWidgets.QHBoxLayout()
         switch_row.addWidget(self.image_mode_button)
