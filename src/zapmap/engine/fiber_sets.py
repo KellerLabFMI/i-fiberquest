@@ -6,20 +6,17 @@ color) of one cable, for example "standard patch cable" or "two fiber test".
 
 Each set is one text file <name>.csv in the fiber set folder (see the
 configuration file), in the same format as the ROI file of a recording.
-Nothing is ever thrown away: saving over a set, or deleting one, first moves
-the old file to the subfolder "history" with the date and time in its name.
+Saving over a set replaces it; no older versions are kept. Every recording
+has its own copy of the ROIs it used, so old data stay traceable.
 
 Later the laser aim of each fiber will be computed from the centre of its ROI
 (galvo calibration against the camera). Nothing for that is stored here yet.
 """
 
-import shutil
-from datetime import datetime
 from pathlib import Path
 
 from zapmap.engine.files import load_rois, save_rois
 
-HISTORY_FOLDER_NAME = "history"
 _FORBIDDEN_CHARACTERS = '\\/:*?"<>|'
 
 
@@ -51,40 +48,14 @@ def load_fiber_set(folder, name):
     return load_rois(_path(folder, name))
 
 
-def _move_to_history(path, note=""):
-    """Keep an old file: move it to the history folder with the date and time in its name."""
-    history = path.parent / HISTORY_FOLDER_NAME
-    history.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    target = history / f"{path.stem}_{stamp}{note}.csv"
-    number = 2
-    while target.exists():  # two saves within the same second
-        target = history / f"{path.stem}_{stamp}_{number}{note}.csv"
-        number += 1
-    shutil.move(str(path), str(target))
-    return target
-
-
 def save_fiber_set(folder, name, rois):
-    """Save ROIs under this name. An older version of the set is kept in the history folder."""
+    """Save ROIs under this name. A set with the same name is replaced."""
     path = _path(folder, name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        _move_to_history(path)
     save_rois(path, rois)
     return path
 
 
-def rename_fiber_set(folder, old_name, new_name):
-    old_path = _path(folder, old_name)
-    new_path = _path(folder, new_name)
-    if new_path.exists():
-        raise ValueError(f"There is already a fiber set called '{check_name(new_name)}'.")
-    old_path.rename(new_path)
-
-
 def delete_fiber_set(folder, name):
-    """Take a set out of the list. Its file is kept in the history folder."""
-    path = _path(folder, name)
-    if path.exists():
-        _move_to_history(path, note="_deleted")
+    """Delete the file of a fiber set. Recordings keep their own copy of the ROIs."""
+    _path(folder, name).unlink(missing_ok=True)

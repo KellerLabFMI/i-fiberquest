@@ -13,15 +13,15 @@ from PyQt6 import QtCore, QtWidgets
 
 from zapmap.engine import fiber_sets
 from zapmap.engine.config import Config
-from zapmap.engine.files import load_rois, save_rois
 from zapmap.engine.traces import Roi, number_rois
 from zapmap.gui import theme
 from zapmap.gui.roi_list import RoiList
 
 BACKGROUND_NAME = "background"
 DEFAULT_RADIUS = 20.0
-ROI_FILE_FILTER = "ROI files (*.csv)"
 NO_FIBER_SET = "(none)"
+NEW_SET_ENTRY = "New set from these ROIs..."
+DELETE_SET_ENTRY = "Delete this set..."
 
 
 class ImageView(QtWidgets.QWidget):
@@ -116,52 +116,57 @@ class ImageView(QtWidgets.QWidget):
         self.roi_list.name_edited.connect(self.on_name_edited)
         self.roi_list.currentRowChanged.connect(self.on_list_row_changed)
         self.roi_list.color_picked.connect(self.set_roi_color)
-        self.add_button = QtWidgets.QPushButton("Add")
+        self.add_button = QtWidgets.QPushButton("New")
         self.add_background_button = QtWidgets.QPushButton("Add background")
         self.rename_button = QtWidgets.QPushButton("Rename")
         self.delete_button = QtWidgets.QPushButton("Delete")
-        # Fiber set: choose a saved set, save the ROIs to it, and more in the menu.
+        # Fiber set: the dropdown chooses a saved set; its last two entries make a
+        # new set and delete the one in use. The small button saves to the set in use.
         self.fiber_set_combo = QtWidgets.QComboBox()
         self.fiber_set_combo.activated.connect(self.on_fiber_set_chosen)
-        self.save_button = QtWidgets.QPushButton("Save set")
+        self.save_button = QtWidgets.QToolButton()
+        self.save_button.setIcon(theme.icon("save"))
+        self.save_button.setToolTip("Save the ROIs to this fiber set")
         self.save_button.clicked.connect(self.save_fiber_set)
-        self.set_menu_button = QtWidgets.QPushButton("More")
-        set_menu = QtWidgets.QMenu(self.set_menu_button)
-        set_menu.addAction("Save as new set...", self.save_as_new_fiber_set)
-        set_menu.addAction("Rename set...", self.rename_fiber_set)
-        set_menu.addAction("Delete set", self.delete_fiber_set)
-        set_menu.addSeparator()
-        set_menu.addAction("Import ROIs from a file...", self.load_from_file)
-        set_menu.addAction("Export ROIs to a file...", self.save_to_file)
-        self.set_menu_button.setMenu(set_menu)
         self.modified_label = QtWidgets.QLabel("Changed, not saved")
+        self.modified_label.setAlignment(
+            QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
+        )
         self.modified_label.setVisible(False)
         theme.set_style_flag(self.modified_label, "warning", True)
-        self.move_all_check = QtWidgets.QCheckBox("Move all ROIs together")
+        self.move_all_check = QtWidgets.QCheckBox("Move together")
         self.move_all_check.setToolTip("Dragging one ROI moves all of them by the same amount")
         theme.set_button_icon(self.add_button, "plus")
         theme.set_button_icon(self.add_background_button, "circle-dashed")
         theme.set_button_icon(self.rename_button, "pencil")
         theme.set_button_icon(self.delete_button, "trash-2")
-        theme.set_button_icon(self.save_button, "save")
         self.add_button.clicked.connect(self.add_fiber_roi)
         self.add_background_button.clicked.connect(self.add_background_roi)
         self.rename_button.clicked.connect(self.rename_selected)
         self.delete_button.clicked.connect(self.delete_selected)
 
         roi_box = QtWidgets.QGroupBox("ROIs")
-        roi_layout = QtWidgets.QGridLayout(roi_box)
-        roi_layout.addWidget(QtWidgets.QLabel("Fiber set"), 0, 0)
-        roi_layout.addWidget(self.modified_label, 0, 1)
-        roi_layout.addWidget(self.fiber_set_combo, 1, 0, 1, 2)
-        roi_layout.addWidget(self.save_button, 2, 0)
-        roi_layout.addWidget(self.set_menu_button, 2, 1)
-        roi_layout.addWidget(self.roi_list, 3, 0, 1, 2)
-        roi_layout.addWidget(self.add_button, 4, 0)
-        roi_layout.addWidget(self.add_background_button, 4, 1)
-        roi_layout.addWidget(self.rename_button, 5, 0)
-        roi_layout.addWidget(self.delete_button, 5, 1)
-        roi_layout.addWidget(self.move_all_check, 6, 0, 1, 2)
+        set_row = QtWidgets.QHBoxLayout()
+        set_row.addWidget(QtWidgets.QLabel("Fiber set"))
+        set_row.addWidget(self.fiber_set_combo, stretch=1)
+        set_row.addWidget(self.save_button)
+        # Under it: the move toggle at the left, the "not saved" warning at the right.
+        note_row = QtWidgets.QHBoxLayout()
+        note_row.addWidget(self.move_all_check)
+        note_row.addStretch()
+        note_row.addWidget(self.modified_label)
+        button_row = QtWidgets.QHBoxLayout()
+        button_row.setSpacing(4)  # three buttons have to fit in the narrow panel
+        button_row.addWidget(self.add_button)
+        button_row.addWidget(self.rename_button)
+        button_row.addWidget(self.delete_button)
+
+        roi_layout = QtWidgets.QVBoxLayout(roi_box)
+        roi_layout.addLayout(set_row)
+        roi_layout.addLayout(note_row)
+        roi_layout.addWidget(self.roi_list, stretch=1)
+        roi_layout.addLayout(button_row)
+        roi_layout.addWidget(self.add_background_button)
 
         panel, layout = theme.make_side_panel()
         layout.addWidget(contrast_box)
@@ -482,7 +487,6 @@ class ImageView(QtWidgets.QWidget):
         self.delete_button.setEnabled(not locked)
         self.fiber_set_combo.setEnabled(not locked)
         self.save_button.setEnabled(not locked)
-        self.set_menu_button.setEnabled(not locked)
         self.move_all_check.setEnabled(not locked)
 
     def apply_lock(self, circle):
@@ -517,12 +521,16 @@ class ImageView(QtWidgets.QWidget):
     # ----- fiber sets: the ROIs of one patch cable, saved under a name -----
 
     def refresh_fiber_set_combo(self):
-        """Show "(none)" and all saved sets, with the current one chosen."""
+        """Show "(none)", all saved sets with the current one chosen, and the two actions."""
         self.fiber_set_combo.blockSignals(True)
         self.fiber_set_combo.clear()
         self.fiber_set_combo.addItem(NO_FIBER_SET, "")
         for name in fiber_sets.list_fiber_sets(self.fiber_set_folder):
             self.fiber_set_combo.addItem(name, name)
+        self.fiber_set_combo.insertSeparator(self.fiber_set_combo.count())
+        self.fiber_set_combo.addItem(NEW_SET_ENTRY, NEW_SET_ENTRY)
+        if self.fiber_set_name:
+            self.fiber_set_combo.addItem(DELETE_SET_ENTRY, DELETE_SET_ENTRY)
         index = self.fiber_set_combo.findData(self.fiber_set_name)
         self.fiber_set_combo.setCurrentIndex(max(index, 0))
         self.fiber_set_combo.blockSignals(False)
@@ -558,6 +566,15 @@ class ImageView(QtWidgets.QWidget):
 
     def on_fiber_set_chosen(self, index):
         name = self.fiber_set_combo.itemData(index)
+        # The last entries are actions, not sets.
+        if name == NEW_SET_ENTRY:
+            self.refresh_fiber_set_combo()  # the dropdown shows the set in use again
+            self.save_as_new_fiber_set()
+            return
+        if name == DELETE_SET_ENTRY:
+            self.refresh_fiber_set_combo()
+            self.delete_fiber_set()
+            return
         if name == self.fiber_set_name:
             return
         if self.modified and self.fiber_set_name:
@@ -576,7 +593,7 @@ class ImageView(QtWidgets.QWidget):
             self.open_fiber_set(name)
 
     def save_fiber_set(self):
-        """Save the ROIs to the set in use. The old version is kept in the history folder."""
+        """Save the ROIs to the set in use, replacing what was saved. No set yet: ask a name."""
         if self.fiber_set_name == "":
             self.save_as_new_fiber_set()
             return
@@ -606,22 +623,13 @@ class ImageView(QtWidgets.QWidget):
             return
         self.use_fiber_set(name)
 
-    def rename_fiber_set(self):
-        if self.fiber_set_name == "":
-            return
-        new_name, ok = QtWidgets.QInputDialog.getText(
-            self, "Rename fiber set", "New name:", text=self.fiber_set_name
-        )
-        if not ok or new_name.strip() == self.fiber_set_name:
-            return
-        try:
-            fiber_sets.rename_fiber_set(self.fiber_set_folder, self.fiber_set_name, new_name)
-        except (OSError, ValueError) as error:
-            QtWidgets.QMessageBox.warning(self, "Rename fiber set", str(error))
-            return
-        modified = self.modified
-        self.use_fiber_set(new_name.strip())
-        self.set_modified(modified)
+    def set_fiber_set_folder(self, folder):
+        """Use another folder for the saved sets (changed in the app settings)."""
+        self.fiber_set_folder = folder
+        if self.fiber_set_name not in fiber_sets.list_fiber_sets(folder):
+            self.fiber_set_name = ""  # the set in use is not in the new folder
+            self.fiber_set_changed.emit("")
+        self.refresh_fiber_set_combo()
 
     def delete_fiber_set(self):
         """Take the set in use out of the list. The ROIs stay on the image."""
@@ -630,8 +638,8 @@ class ImageView(QtWidgets.QWidget):
         answer = QtWidgets.QMessageBox.question(
             self,
             "Delete fiber set",
-            f"Delete the fiber set '{self.fiber_set_name}'?\n"
-            "Its file is kept in the history folder.",
+            f"Delete the fiber set '{self.fiber_set_name}'? This cannot be undone.\n"
+            "The ROIs stay on the image, and recordings keep their own copy.",
         )
         if answer != QtWidgets.QMessageBox.StandardButton.Yes:
             return
@@ -641,25 +649,3 @@ class ImageView(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, "Delete fiber set", str(error))
             return
         self.use_fiber_set("")
-
-    # ----- ROI files -----
-
-    def save_to_file(self):
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save ROIs", "", ROI_FILE_FILTER)
-        if not path:
-            return
-        try:
-            save_rois(path, self.get_rois())
-        except (OSError, ValueError) as error:
-            QtWidgets.QMessageBox.warning(self, "Save ROIs", str(error))
-
-    def load_from_file(self):
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load ROIs", "", ROI_FILE_FILTER)
-        if not path:
-            return
-        try:
-            rois = load_rois(path)
-        except (OSError, ValueError, KeyError) as error:
-            QtWidgets.QMessageBox.warning(self, "Load ROIs", str(error))
-            return
-        self.set_rois(rois)

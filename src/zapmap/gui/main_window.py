@@ -286,6 +286,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # Keep the same Config object, because the recorder holds it too.
         self.config.save_folder = dialog.save_folder_edit.text()
         self.config.stack_id_file = dialog.stack_id_file_edit.text()
+        self.config.fiber_set_folder = dialog.fiber_set_folder_edit.text()
+        self.image_view.set_fiber_set_folder(self.config.fiber_set_folder)
         self.config.default_camera = dialog.camera_combo.currentText()
         try:
             save_config(self.config)
