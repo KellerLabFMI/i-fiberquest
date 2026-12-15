@@ -39,6 +39,12 @@ class TraceView(QtWidgets.QWidget):
         self.plot = pg.PlotWidget()
         self.plot.setLabel("bottom", "Frame")
         self.plot.showGrid(x=True, y=True, alpha=0.2)
+        # Zooming or moving the plot with the mouse keeps that view until a double
+        # click in the plot, which goes back to automatic scaling.
+        self.zoomed_by_hand = False
+        self.plot.getViewBox().sigRangeChangedManually.connect(self.on_zoomed_by_hand)
+        self.plot.scene().sigMouseClicked.connect(self.on_plot_clicked)
+        self.plot.setToolTip("Double click to return to automatic scaling")
 
         # Bottom panel: one widget of each kind, shown one at a time
         self.bottom_widgets = [widget_type() for widget_type in BOTTOM_WIDGET_TYPES]
@@ -232,6 +238,18 @@ class TraceView(QtWidgets.QWidget):
         self.y_max_spin.setEnabled(not auto)
         self.redraw()
 
+    def on_zoomed_by_hand(self):
+        self.zoomed_by_hand = True
+
+    def on_plot_clicked(self, event):
+        """Double click: back to automatic y scaling and the scrolling x axis."""
+        if event.double():
+            self.zoomed_by_hand = False
+            if self.y_auto_check.isChecked():
+                self.redraw()
+            else:
+                self.y_auto_check.setChecked(True)  # this redraws
+
     def redraw(self):
         """Draw the last samples with the settings of the right panel."""
         show_dff = self.signal_combo.currentText() == "dF/F"
@@ -255,6 +273,9 @@ class TraceView(QtWidgets.QWidget):
         if stacked:
             label += ", stacked with an offset"
         self.plot.setLabel("left", label)
+
+        if self.zoomed_by_hand:
+            return  # keep the view the user chose with the mouse
 
         # The x axis is always as wide as "Samples shown". After a start the traces
         # fill it from the left; once it is full, it scrolls.
