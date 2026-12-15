@@ -128,6 +128,10 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         window.image_mode_button.click()
         assert window.mode_stack.currentWidget() is image_view
 
+        # The x axis of the trace plot is always as wide as "Samples shown".
+        x_low, x_high = window.trace_view.plot.viewRange()[0]
+        assert round(x_high - x_low) == window.trace_view.samples_spin.value() - 1
+
         # ROI colors: set in image mode, the trace has the same color and keeps its samples.
         trace_view = window.trace_view
         samples_before = len(trace_view.frame_numbers)

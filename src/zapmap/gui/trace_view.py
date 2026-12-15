@@ -256,6 +256,14 @@ class TraceView(QtWidgets.QWidget):
             label += ", stacked with an offset"
         self.plot.setLabel("left", label)
 
+        # The x axis is always as wide as "Samples shown". After a start the traces
+        # fill it from the left; once it is full, it scrolls.
+        if len(x) < n_shown:
+            first = x[0] if len(x) > 0 else 1
+            self.plot.setXRange(first, first + n_shown - 1, padding=0)
+        else:
+            self.plot.setXRange(x[-1] - n_shown + 1, x[-1], padding=0)
+
         if self.y_auto_check.isChecked():
             self.plot.enableAutoRange(axis="y")
         else:
