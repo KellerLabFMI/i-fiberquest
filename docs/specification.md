@@ -346,6 +346,7 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 17. Decided: USB 3 for now, PCIe if needed.
 18. Ask Teledyne: correct clear mode for the 95B (the manual contradicts itself), trigger pulse width, trigger delay and jitter.
 19. Decided: if the window crashes during an experiment, the planned frames are finished and a rescue window is shown (section 5.4).
+20. Fiber set files and camera region: store ROI positions in sensor pixels, or keep image pixels and remember the camera region with the set. Matters once the camera region differs between sessions, and for the galvo calibration.
 
 ## 12. Suggested build order
 
@@ -357,4 +358,3 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 6. Galvo and laser: calibration screens
 7. Protocols: file format, editor, trial order, timed stimulation
 8. Stimulation response preview
-9. Fiber set files and camera region: store ROI positions in sensor pixels, or keep image pixels and remember the camera region with the set. Matters once the camera region differs between sessions, and for the galvo calibration.
