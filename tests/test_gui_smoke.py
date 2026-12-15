@@ -57,7 +57,10 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         # Two fiber ROIs and one background ROI
         image_view.add_fiber_roi()
         image_view.add_fiber_roi()
-        image_view.add_background_roi()
+        # A background ROI can only come from a file; the ROI manager no longer adds one.
+        image_view.set_rois(
+            image_view.get_rois() + [Roi("background", x=100, y=100, radius=40, is_background=True)]
+        )
         rois = image_view.get_rois()
         assert [roi.name for roi in rois] == ["fiber1", "fiber2", "background"]
         assert rois[2].is_background

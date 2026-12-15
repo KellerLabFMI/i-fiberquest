@@ -17,11 +17,8 @@ from zapmap.engine.traces import Roi, number_rois
 from zapmap.gui import theme
 from zapmap.gui.roi_list import RoiList
 
-BACKGROUND_NAME = "background"
 DEFAULT_RADIUS = 20.0
 NO_FIBER_SET = "(none)"
-NEW_SET_ENTRY = "New set from these ROIs..."
-DELETE_SET_ENTRY = "Delete this set..."
 
 
 class ImageView(QtWidgets.QWidget):
@@ -117,17 +114,24 @@ class ImageView(QtWidgets.QWidget):
         self.roi_list.currentRowChanged.connect(self.on_list_row_changed)
         self.roi_list.color_picked.connect(self.set_roi_color)
         self.add_button = QtWidgets.QPushButton("New")
-        self.add_background_button = QtWidgets.QPushButton("Add background")
         self.rename_button = QtWidgets.QPushButton("Rename")
         self.delete_button = QtWidgets.QPushButton("Delete")
-        # Fiber set: the dropdown chooses a saved set; its last two entries make a
-        # new set and delete the one in use. The small button saves to the set in use.
+        # Fiber set: the dropdown chooses a saved set. Three small buttons next to
+        # it: new set from the ROIs on the image, save to the set in use, delete it.
         self.fiber_set_combo = QtWidgets.QComboBox()
         self.fiber_set_combo.activated.connect(self.on_fiber_set_chosen)
+        self.new_set_button = QtWidgets.QToolButton()
+        self.new_set_button.setIcon(theme.icon("plus"))
+        self.new_set_button.setToolTip("New fiber set from the ROIs on the image")
+        self.new_set_button.clicked.connect(self.save_as_new_fiber_set)
         self.save_button = QtWidgets.QToolButton()
         self.save_button.setIcon(theme.icon("save"))
         self.save_button.setToolTip("Save the ROIs to this fiber set")
         self.save_button.clicked.connect(self.save_fiber_set)
+        self.delete_set_button = QtWidgets.QToolButton()
+        self.delete_set_button.setIcon(theme.icon("trash-2"))
+        self.delete_set_button.setToolTip("Delete this fiber set")
+        self.delete_set_button.clicked.connect(self.delete_fiber_set)
         self.modified_label = QtWidgets.QLabel("Changed, not saved")
         self.modified_label.setAlignment(
             QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
@@ -137,19 +141,19 @@ class ImageView(QtWidgets.QWidget):
         self.move_all_check = QtWidgets.QCheckBox("Move together")
         self.move_all_check.setToolTip("Dragging one ROI moves all of them by the same amount")
         theme.set_button_icon(self.add_button, "plus")
-        theme.set_button_icon(self.add_background_button, "circle-dashed")
         theme.set_button_icon(self.rename_button, "pencil")
         theme.set_button_icon(self.delete_button, "trash-2")
         self.add_button.clicked.connect(self.add_fiber_roi)
-        self.add_background_button.clicked.connect(self.add_background_roi)
         self.rename_button.clicked.connect(self.rename_selected)
         self.delete_button.clicked.connect(self.delete_selected)
 
         roi_box = QtWidgets.QGroupBox("ROIs")
         set_row = QtWidgets.QHBoxLayout()
-        set_row.addWidget(QtWidgets.QLabel("Fiber set"))
+        set_row.setSpacing(4)
         set_row.addWidget(self.fiber_set_combo, stretch=1)
+        set_row.addWidget(self.new_set_button)
         set_row.addWidget(self.save_button)
+        set_row.addWidget(self.delete_set_button)
         # Under it: the move toggle at the left, the "not saved" warning at the right.
         note_row = QtWidgets.QHBoxLayout()
         note_row.addWidget(self.move_all_check)
@@ -162,11 +166,11 @@ class ImageView(QtWidgets.QWidget):
         button_row.addWidget(self.delete_button)
 
         roi_layout = QtWidgets.QVBoxLayout(roi_box)
+        roi_layout.addWidget(QtWidgets.QLabel("Fiber set"))
         roi_layout.addLayout(set_row)
         roi_layout.addLayout(note_row)
         roi_layout.addWidget(self.roi_list, stretch=1)
         roi_layout.addLayout(button_row)
-        roi_layout.addWidget(self.add_background_button)
 
         panel, layout = theme.make_side_panel()
         layout.addWidget(contrast_box)
@@ -393,27 +397,6 @@ class ImageView(QtWidgets.QWidget):
         self.select_circle(circle)
         self.rois_changed.emit()
 
-    def add_background_roi(self):
-        for circle in self.circles:
-            if circle.is_background:
-                QtWidgets.QMessageBox.information(
-                    self, "Background ROI", "There is already a background ROI."
-                )
-                return
-        x, y = self.image_centre()
-        roi = Roi(
-            name=BACKGROUND_NAME,
-            x=x,
-            y=y,
-            radius=DEFAULT_RADIUS,
-            is_background=True,
-            number=self.next_number(),
-        )
-        circle = self.add_circle(roi)
-        self.refresh_list()
-        self.select_circle(circle)
-        self.rois_changed.emit()
-
     def rename_selected(self):
         """Open the name of the selected ROI for typing, in its row of the list."""
         if self.selected_circle is None or self.locked:
@@ -482,11 +465,12 @@ class ImageView(QtWidgets.QWidget):
             self.apply_lock(circle)
         self.roi_list.editable_names = not locked
         self.add_button.setEnabled(not locked)
-        self.add_background_button.setEnabled(not locked)
         self.rename_button.setEnabled(not locked)
         self.delete_button.setEnabled(not locked)
         self.fiber_set_combo.setEnabled(not locked)
+        self.new_set_button.setEnabled(not locked)
         self.save_button.setEnabled(not locked)
+        self.delete_set_button.setEnabled(not locked and self.fiber_set_name != "")
         self.move_all_check.setEnabled(not locked)
 
     def apply_lock(self, circle):
@@ -521,16 +505,12 @@ class ImageView(QtWidgets.QWidget):
     # ----- fiber sets: the ROIs of one patch cable, saved under a name -----
 
     def refresh_fiber_set_combo(self):
-        """Show "(none)", all saved sets with the current one chosen, and the two actions."""
+        """Show "(none)" and all saved sets, with the current one chosen."""
         self.fiber_set_combo.blockSignals(True)
         self.fiber_set_combo.clear()
         self.fiber_set_combo.addItem(NO_FIBER_SET, "")
         for name in fiber_sets.list_fiber_sets(self.fiber_set_folder):
             self.fiber_set_combo.addItem(name, name)
-        self.fiber_set_combo.insertSeparator(self.fiber_set_combo.count())
-        self.fiber_set_combo.addItem(NEW_SET_ENTRY, NEW_SET_ENTRY)
-        if self.fiber_set_name:
-            self.fiber_set_combo.addItem(DELETE_SET_ENTRY, DELETE_SET_ENTRY)
         index = self.fiber_set_combo.findData(self.fiber_set_name)
         self.fiber_set_combo.setCurrentIndex(max(index, 0))
         self.fiber_set_combo.blockSignals(False)
@@ -548,6 +528,7 @@ class ImageView(QtWidgets.QWidget):
     def use_fiber_set(self, name):
         """Remember which set is in use and tell the main window."""
         self.fiber_set_name = name
+        self.delete_set_button.setEnabled(name != "")
         self.set_modified(False)
         self.refresh_fiber_set_combo()
         self.fiber_set_changed.emit(name)
@@ -566,15 +547,6 @@ class ImageView(QtWidgets.QWidget):
 
     def on_fiber_set_chosen(self, index):
         name = self.fiber_set_combo.itemData(index)
-        # The last entries are actions, not sets.
-        if name == NEW_SET_ENTRY:
-            self.refresh_fiber_set_combo()  # the dropdown shows the set in use again
-            self.save_as_new_fiber_set()
-            return
-        if name == DELETE_SET_ENTRY:
-            self.refresh_fiber_set_combo()
-            self.delete_fiber_set()
-            return
         if name == self.fiber_set_name:
             return
         if self.modified and self.fiber_set_name:
@@ -628,6 +600,7 @@ class ImageView(QtWidgets.QWidget):
         self.fiber_set_folder = folder
         if self.fiber_set_name not in fiber_sets.list_fiber_sets(folder):
             self.fiber_set_name = ""  # the set in use is not in the new folder
+            self.delete_set_button.setEnabled(False)
             self.fiber_set_changed.emit("")
         self.refresh_fiber_set_combo()
 
