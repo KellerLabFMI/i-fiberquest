@@ -442,6 +442,12 @@ class Prime95B(Camera):
       exposing, so low means the sensor is dark (the gap for laser pulses).
     - 16-bit mode is the intended mode; check "Speed" and "Bit depth" in the
       settings on the rig, because the index numbers were not confirmed.
+
+    Cooling (not tested on the camera yet): fan speed and sensor temperature
+    setpoint are settings, default fan "Low" and 0 degrees C. They are sent to
+    the camera when it is opened, when the setting is changed, and before every
+    start, always while the camera is stopped. The fan choice "Off" of the
+    camera is not offered: it is only for liquid cooling.
     """
 
     model = "Photometrics Prime 95B"
@@ -456,6 +462,9 @@ class Prime95B(Camera):
     ROW_TIME_US = {16: 20.56, 12: 10.42}
     SENSOR_WIDTH = 1200
     SENSOR_HEIGHT = 1200
+    # Fan speeds by their PVCAM number (PL_FAN_SPEEDS). Number 3 is "Off", which is
+    # only for liquid cooling and is left out on purpose.
+    FAN_SPEEDS = {"High": 0, "Medium": 1, "Low": 2}
 
     def __init__(self):
         super().__init__()
@@ -481,6 +490,20 @@ class Prime95B(Camera):
         # before dF/F is computed for the online display. It does not change the saved data.
         self._add_setting(
             Setting("offset_counts", "Bias offset", "int", self.FACTORY_BIAS_OFFSET, 0, 65535, unit="counts")
+        )
+        # Cooling. Sent to the camera only while it is stopped (see _apply_cooling).
+        self._add_setting(Setting("fan_speed", "Fan speed", "choice", "Low", choices=list(self.FAN_SPEEDS)))
+        self._add_setting(
+            Setting("temperature_setpoint_c", "Sensor temperature setpoint", "float", 0.0, -25.0, 25.0, unit="°C")
+        )
+        self._add_setting(
+            Setting(
+                "sensor_temperature_c",
+                "Sensor temperature (°C, read while stopped)",
+                "text",
+                "not read yet",
+                read_only=True,
+            )
         )
         # Information the camera reports at start. Shown in the form and written to the .pii.
         for name, label in [
@@ -533,6 +556,20 @@ class Prime95B(Camera):
         except Exception:
             pass  # not reported: keep the factory value
         self.is_open = True
+        try:
+            # The range of setpoints this camera accepts (reported in 1/100 degree).
+            parameter = constants.PARAM_TEMP_SETPOINT
+            self._settings["temperature_setpoint_c"].minimum = (
+                self._cam.get_param(parameter, constants.ATTR_MIN) / 100
+            )
+            self._settings["temperature_setpoint_c"].maximum = (
+                self._cam.get_param(parameter, constants.ATTR_MAX) / 100
+            )
+        except Exception:
+            pass  # not reported: keep the wide default range
+        problem = self._apply_cooling()
+        if problem:
+            log.warning(problem)
         log.info(
             "Opened %s, sensor %s, PVCAM %s, bias offset %s",
             getattr(self._cam, "name", "?"),
@@ -549,6 +586,46 @@ class Prime95B(Camera):
         self._pvc.uninit_pvcam()
         self._cam = None
         self.is_open = False
+
+    # --- cooling ---
+
+    def _apply_cooling(self):
+        """Send fan speed and temperature setpoint to the camera and read the temperature.
+
+        Only while the camera is stopped: asking the Prime 95B anything during an
+        acquisition can stop it. Returns "" or a text saying what went wrong.
+        """
+        if not self.is_open or self.is_acquiring:
+            return ""
+        problems = []
+        try:
+            self._cam.fan_speed = self.FAN_SPEEDS[self.get_setting("fan_speed")]
+        except Exception as error:
+            problems.append(f"Could not set the fan speed: {error}")
+        try:
+            self._cam.temp_setpoint = self.get_setting("temperature_setpoint_c")
+        except Exception as error:
+            problems.append(f"Could not set the temperature setpoint: {error}")
+        self._read_temperature()
+        return " ".join(problems)
+
+    def _read_temperature(self):
+        """Read the sensor temperature into its setting. Only while stopped."""
+        if self.is_open and not self.is_acquiring:
+            temperature = _try(lambda: f"{self._cam.temp:.1f}")
+            self._settings["sensor_temperature_c"].value = str(temperature)
+
+    def set_setting(self, name, value):
+        super().set_setting(name, value)
+        if name in ("fan_speed", "temperature_setpoint_c"):
+            # Cooling takes minutes, so it is sent at once and not only at the next start.
+            problem = self._apply_cooling()
+            if problem:
+                raise ValueError(problem)
+
+    def list_settings(self):
+        self._read_temperature()  # so the settings window shows the temperature of now
+        return super().list_settings()
 
     def _exposure_mode(self, trigger_mode):
         """Find the camera's exposure mode for our trigger mode.
@@ -591,6 +668,12 @@ class Prime95B(Camera):
             return
         self._check_roi_fits(self.SENSOR_WIDTH, self.SENSOR_HEIGHT)
         cam = self._cam
+
+        # Cooling, and the temperature at the start for the .pii. A problem here is
+        # only logged: it must not prevent a recording.
+        problem = self._apply_cooling()
+        if problem:
+            log.warning(problem)
 
         # The PyVCAM documentation asks for this order: port, then speed, then gain.
         cam.readout_port = self.get_setting("readout_port")

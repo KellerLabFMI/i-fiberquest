@@ -130,6 +130,15 @@ def main():
             ("ADC offset", lambda: cam.adc_offset),
             ("temperature", lambda: cam.temp),
             ("temperature setpoint", lambda: cam.temp_setpoint),
+            (
+                "temperature setpoint range",
+                lambda: (
+                    cam.get_param(constants.PARAM_TEMP_SETPOINT, constants.ATTR_MIN) / 100,
+                    cam.get_param(constants.PARAM_TEMP_SETPOINT, constants.ATTR_MAX) / 100,
+                ),
+            ),
+            ("fan speeds", lambda: dict(cam.fan_speeds)),
+            ("fan speed now", lambda: cam.fan_speed),
             ("on-camera processing", lambda: cam.post_processing_table),
             ("port, speed, gain now", lambda: (cam.readout_port, cam.speed, cam.gain)),
             ("bit depth now", lambda: cam.bit_depth),
@@ -138,6 +147,22 @@ def main():
         say()
 
         defaults = {setting.name: setting.value for setting in Prime95B().list_settings()}
+
+        # Cooling as zapmap sets it: fan by its number, setpoint in degrees C.
+        say("Cooling: setting the zapmap defaults and reading them back")
+
+        def set_fan():
+            cam.fan_speed = Prime95B.FAN_SPEEDS[defaults["fan_speed"]]
+            return f"asked {defaults['fan_speed']}, camera says {cam.fan_speed}"
+
+        def set_setpoint():
+            cam.temp_setpoint = defaults["temperature_setpoint_c"]
+            return f"asked {defaults['temperature_setpoint_c']}, camera says {cam.temp_setpoint}"
+
+        report("fan speed", set_fan)
+        report("temperature setpoint", set_setpoint)
+        report("temperature", lambda: cam.temp)
+        say()
 
         # Each step changes one more thing and then tries a live acquisition.
         def step_port_speed_gain():

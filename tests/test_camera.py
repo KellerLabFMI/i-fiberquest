@@ -202,3 +202,45 @@ def test_post_processing_that_stays_on_is_named():
     report, still_on = turn_off_post_processing(FakePyvcamCamera(stuck_feature="DENOISING"))
     assert still_on == ["DENOISING"]
     assert "STILL ON: DENOISING" in report
+
+
+class _FakeCooledCamera:
+    """Stands in for the PyVCAM camera: remembers what was set, counts temperature reads."""
+
+    def __init__(self):
+        self.fan_speed = None
+        self.temp_setpoint = None
+        self.temp_reads = 0
+
+    @property
+    def temp(self):
+        self.temp_reads += 1
+        return -3.25
+
+
+def test_prime95b_cooling_settings():
+    from zapmap.engine.camera import Prime95B
+
+    camera = Prime95B()
+    assert camera.get_setting("fan_speed") == "Low"
+    assert camera.get_setting("temperature_setpoint_c") == 0.0
+    assert "Off" not in camera.FAN_SPEEDS  # only for liquid cooling
+
+    fake = _FakeCooledCamera()
+    camera._cam = fake
+    camera.is_open = True
+    camera.set_setting("fan_speed", "Medium")
+    camera.set_setting("temperature_setpoint_c", -10)
+    assert (fake.fan_speed, fake.temp_setpoint) == (1, -10.0)
+    values = {setting.name: setting.value for setting in camera.list_settings()}
+    assert values["sensor_temperature_c"] == "-3.2" or values["sensor_temperature_c"] == "-3.3"
+    with pytest.raises(ValueError):
+        camera.set_setting("fan_speed", "Off")
+
+    # While acquiring the camera is asked nothing, not even the temperature.
+    camera.is_acquiring = True
+    reads = fake.temp_reads
+    camera.list_settings()
+    assert fake.temp_reads == reads
+    camera.is_acquiring = False
+    camera.is_open = False
