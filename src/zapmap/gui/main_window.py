@@ -120,8 +120,7 @@ class MainWindow(QtWidgets.QMainWindow):
         status_form.addRow("Dropped frames", self.frames_dropped_label)
         status_form.addRow("Frame rate", self.frame_rate_label)
         status_form.addRow("Free disk space", self.disk_free_label)
-        status_form.addRow(QtWidgets.QLabel("Save folder"))
-        status_form.addRow(self.save_folder_label)
+        status_form.addRow("Save folder", self.save_folder_label)
         status_form.addRow(self.error_label)
 
         panel, layout = theme.make_side_panel()
