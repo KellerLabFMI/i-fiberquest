@@ -102,6 +102,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self.stack_name_label.setTextInteractionFlags(
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
         )
+        # Small button right of the stack name: copies the stackID number.
+        self.copy_stack_id_button = QtWidgets.QToolButton()
+        copy_icon = QtGui.QIcon.fromTheme(QtGui.QIcon.ThemeIcon.EditCopy)
+        if copy_icon.isNull():
+            self.copy_stack_id_button.setText("Copy")
+        else:
+            self.copy_stack_id_button.setIcon(copy_icon)
+        self.copy_stack_id_button.setAutoRaise(True)
+        self.copy_stack_id_button.setToolTip("Copy the stackID number to the clipboard")
+        self.copy_stack_id_button.clicked.connect(self.copy_stack_id)
+        stack_row = QtWidgets.QHBoxLayout()
+        stack_row.setContentsMargins(0, 0, 0, 0)
+        stack_row.addWidget(self.stack_name_label)
+        stack_row.addWidget(self.copy_stack_id_button)
+        stack_row.addStretch()
         self.frames_saved_label = QtWidgets.QLabel()
         self.frames_dropped_label = QtWidgets.QLabel()
         self.frame_rate_label = QtWidgets.QLabel()
@@ -115,7 +130,7 @@ class MainWindow(QtWidgets.QMainWindow):
         status_box = QtWidgets.QGroupBox("Status")
         status_form = QtWidgets.QFormLayout(status_box)
         status_form.addRow(self.state_label)
-        status_form.addRow("Stack", self.stack_name_label)
+        status_form.addRow("Stack", stack_row)
         status_form.addRow("Frames saved", self.frames_saved_label)
         status_form.addRow("Dropped frames", self.frames_dropped_label)
         status_form.addRow("Frame rate", self.frame_rate_label)
@@ -277,6 +292,25 @@ class MainWindow(QtWidgets.QMainWindow):
         self.recorder.stop()
         self.update_status()
 
+    def stack_id_number(self):
+        """The stackID of the current or last recording as text, "" if there is none.
+
+        The stack name is the file prefix followed by the number ("S1-T123" -> "123").
+        """
+        stack_name = self.stack_name_label.text()
+        if stack_name in ("", "-"):
+            return ""
+        return stack_name.removeprefix(self.config.file_prefix)
+
+    def copy_stack_id(self):
+        number = self.stack_id_number()
+        if number == "":
+            return
+        QtWidgets.QApplication.clipboard().setText(number)
+        # Short confirmation next to the button.
+        position = self.copy_stack_id_button.mapToGlobal(self.copy_stack_id_button.rect().center())
+        QtWidgets.QToolTip.showText(position, f"Copied {number}", self.copy_stack_id_button)
+
     # ----- experiment length -----
 
     def update_duration_label(self):
@@ -333,6 +367,7 @@ class MainWindow(QtWidgets.QMainWindow):
         theme.set_style_flag(self.state_label, "recording", recording)
 
         self.stack_name_label.setText(str(status["stack_name"] or "-"))
+        self.copy_stack_id_button.setEnabled(bool(status["stack_name"]))
         if self.planned_frames is None:
             self.frames_saved_label.setText(str(status["frames_saved"]))
         else:
