@@ -39,12 +39,11 @@ class TraceView(QtWidgets.QWidget):
         self.plot = pg.PlotWidget()
         self.plot.setLabel("bottom", "Frame")
         self.plot.showGrid(x=True, y=True, alpha=0.2)
-        # Zooming or moving the plot with the mouse keeps that view. A double click
-        # in the plot puts the x axis back; the Y limits controls put the y axis back.
-        self.x_by_hand = False
-        self.y_by_hand = False
-        self.plot.getViewBox().sigRangeChangedManually.connect(self.on_zoomed_by_hand)
-        self.plot.scene().sigMouseClicked.connect(self.on_plot_clicked)
+        # The mouse cannot zoom or move this plot. The x axis follows "Samples shown"
+        # and the y axis follows the Y limits controls.
+        self.plot.setMouseEnabled(x=False, y=False)
+        self.plot.setMenuEnabled(False)
+        self.plot.hideButtons()
 
         # Bottom panel: one widget of each kind, shown one at a time
         self.bottom_widgets = [widget_type() for widget_type in BOTTOM_WIDGET_TYPES]
@@ -121,8 +120,8 @@ class TraceView(QtWidgets.QWidget):
         self.layout_combo.currentIndexChanged.connect(self.redraw)
         self.samples_spin.valueChanged.connect(self.redraw)
         self.y_auto_check.toggled.connect(self.on_y_auto_toggled)
-        self.y_min_spin.valueChanged.connect(self.on_y_limit_changed)
-        self.y_max_spin.valueChanged.connect(self.on_y_limit_changed)
+        self.y_min_spin.valueChanged.connect(self.redraw)
+        self.y_max_spin.valueChanged.connect(self.redraw)
 
         display_box = QtWidgets.QGroupBox("Trace display")
         display_form = QtWidgets.QFormLayout(display_box)
@@ -236,21 +235,7 @@ class TraceView(QtWidgets.QWidget):
     def on_y_auto_toggled(self, auto):
         self.y_min_spin.setEnabled(not auto)
         self.y_max_spin.setEnabled(not auto)
-        self.on_y_limit_changed()
-
-    def on_y_limit_changed(self):
-        self.y_by_hand = False
         self.redraw()
-
-    def on_zoomed_by_hand(self):
-        self.x_by_hand = True
-        self.y_by_hand = True
-
-    def on_plot_clicked(self, event):
-        """Double click: the x axis goes back to the "Samples shown" window."""
-        if event.double():
-            self.x_by_hand = False
-            self.redraw()
 
     def redraw(self):
         """Draw the last samples with the settings of the right panel."""
@@ -278,17 +263,13 @@ class TraceView(QtWidgets.QWidget):
 
         # The x axis is always as wide as "Samples shown". After a start the traces
         # fill it from the left; once it is full, it scrolls.
-        if self.x_by_hand:
-            pass  # keep the x axis the user chose with the mouse
-        elif len(x) < n_shown:
+        if len(x) < n_shown:
             first = x[0] if len(x) > 0 else 1
             self.plot.setXRange(first, first + n_shown - 1, padding=0)
         else:
             self.plot.setXRange(x[-1] - n_shown + 1, x[-1], padding=0)
 
-        if self.y_by_hand:
-            pass  # keep the y axis the user chose with the mouse
-        elif self.y_auto_check.isChecked():
+        if self.y_auto_check.isChecked():
             self.plot.enableAutoRange(axis="y")
         else:
             self.plot.setYRange(self.y_min_spin.value(), self.y_max_spin.value(), padding=0)
