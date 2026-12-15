@@ -19,6 +19,26 @@ BUFFER_LENGTH = 20000
 DEFAULT_SAMPLES_SHOWN = 1000
 
 
+class DragOnlyViewBox(pg.ViewBox):
+    """A plot area where the mouse can only drag left and right.
+
+    The scroll wheel and the right button drag (zoom in pyqtgraph) do nothing.
+    """
+
+    def __init__(self):
+        super().__init__(enableMenu=False)
+        self.setMouseEnabled(x=True, y=False)
+
+    def wheelEvent(self, event, axis=None):
+        event.ignore()
+
+    def mouseDragEvent(self, event, axis=None):
+        if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            super().mouseDragEvent(event, axis)
+        else:
+            event.ignore()
+
+
 class TraceView(QtWidgets.QWidget):
     # Sent when the user asks to go to image mode to draw ROIs.
     image_mode_requested = QtCore.pyqtSignal()
@@ -36,12 +56,15 @@ class TraceView(QtWidgets.QWidget):
         self.values = np.zeros((0, 0), dtype=np.float64)
 
         # Big plot
-        self.plot = pg.PlotWidget()
+        self.plot = pg.PlotWidget(viewBox=DragOnlyViewBox())
         self.plot.setLabel("bottom", "Frame")
         self.plot.showGrid(x=True, y=True, alpha=0.2)
-        # The mouse cannot zoom or move this plot. The x axis follows "Samples shown"
-        # and the y axis follows the Y limits controls.
-        self.plot.setMouseEnabled(x=False, y=False)
+        # The mouse can only drag the plot left and right, to look at older samples.
+        # A double click goes back to the newest samples. The y axis follows only
+        # the Y limits controls.
+        self.moved_by_hand = False
+        self.plot.getViewBox().sigRangeChangedManually.connect(self.on_moved_by_hand)
+        self.plot.scene().sigMouseClicked.connect(self.on_plot_clicked)
         self.plot.setMenuEnabled(False)
         self.plot.hideButtons()
 
@@ -165,6 +188,7 @@ class TraceView(QtWidgets.QWidget):
             # Thin lines without smoothing: thick or smoothed lines take pyqtgraph so
             # long to draw that the display, and the simulated camera, slow down.
             curve = self.plot.plot(pen=self.trace_pen(index), name=roi.name, antialias=False)
+            curve.setClipToView(True)  # only the part on screen is drawn
             curve.setVisible(roi.name not in self.hidden_names)
             self.curves.append(curve)
         self.roi_list.set_rows(
@@ -237,14 +261,26 @@ class TraceView(QtWidgets.QWidget):
         self.y_max_spin.setEnabled(not auto)
         self.redraw()
 
+    def on_moved_by_hand(self):
+        self.moved_by_hand = True
+        self.redraw()
+
+    def on_plot_clicked(self, event):
+        """Double click: the x axis goes back to the newest samples."""
+        if event.double():
+            self.moved_by_hand = False
+            self.redraw()
+
     def redraw(self):
         """Draw the last samples with the settings of the right panel."""
         show_dff = self.signal_combo.currentText() == "dF/F"
         stacked = self.layout_combo.currentText() == "Stacked"
 
         n_shown = self.samples_spin.value()
-        x = self.frame_numbers[-n_shown:]
-        y = self.values[-n_shown:]
+        # After a drag, all kept samples are drawn so that older ones can be seen.
+        n_drawn = len(self.frame_numbers) if self.moved_by_hand else n_shown
+        x = self.frame_numbers[-n_drawn:]
+        y = self.values[-n_drawn:]
         if show_dff:
             y = dff(y)
 
@@ -263,7 +299,9 @@ class TraceView(QtWidgets.QWidget):
 
         # The x axis is always as wide as "Samples shown". After a start the traces
         # fill it from the left; once it is full, it scrolls.
-        if len(x) < n_shown:
+        if self.moved_by_hand:
+            pass  # keep the place the user dragged to
+        elif len(x) < n_shown:
             first = x[0] if len(x) > 0 else 1
             self.plot.setXRange(first, first + n_shown - 1, padding=0)
         else:
