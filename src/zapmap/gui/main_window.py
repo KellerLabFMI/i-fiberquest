@@ -1,7 +1,8 @@
 """Main window.
 
-Left panel (always there): Live, Experiment and Stop buttons, experiment
-length, and the status at the bottom.
+Left panel (always there): Acquisition (Live and Experiment, which turn into
+Stop while they run, and the experiment length), Laser (gate and Park), and the
+status at the bottom.
 Right of it: Image mode, Scan mode or Trace mode, each with its own right panel.
 Menu bar: app settings, galvo and board settings, opto laser settings, camera choice
 and camera settings.
@@ -12,6 +13,7 @@ The window only shows what the engine reports and sends commands to it.
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from zapmap.engine import fiber_sets
+from zapmap.engine.calibration import result_for_pii
 from zapmap.engine.camera import CAMERA_NAMES
 from zapmap.engine.config import save_config
 from zapmap.engine.daq import hardware_values
@@ -48,6 +50,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camera_name = camera_name
         self.recorder = engine.recorder
         self.board = engine.board
+        self.fiber_scan = engine.fiber_scan
         self.board_status = None
         self.poll_count = 0
         self.last_frame = None
@@ -57,7 +60,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.image_view = ImageView(config.fiber_set_folder)
         self.trace_view = TraceView()
-        self.scan_view = ScanView(self.board)
+        self.scan_view = ScanView(self.board, self.fiber_scan)
         self.image_view.rois_changed.connect(self.on_rois_changed)
         # A color picked in trace mode goes to the image view, which owns the ROIs.
         self.trace_view.roi_color_picked.connect(self.image_view.set_roi_color)
@@ -100,35 +103,60 @@ class MainWindow(QtWidgets.QMainWindow):
     # ----- building the window -----
 
     def build_left_panel(self):
+        # Acquisition: Live and Experiment. Each button starts its mode and then
+        # reads "Stop"; while one runs the other is disabled (see update_status).
         self.live_button = QtWidgets.QPushButton("Live")
         self.live_button.setObjectName("liveButton")
         self.experiment_button = QtWidgets.QPushButton("Experiment")
         self.experiment_button.setObjectName("experimentButton")
-        self.stop_button = QtWidgets.QPushButton("Stop")
-        self.stop_button.setObjectName("stopButton")
-        on_color = theme.ACTIVE_THEME.accent_text  # these buttons have a colored background
-        theme.set_button_icon(self.live_button, "eye", on_color)
-        theme.set_button_icon(self.experiment_button, "circle-dot", on_color)
-        theme.set_button_icon(self.stop_button, "square", on_color)
-        for button in (self.live_button, self.experiment_button, self.stop_button):
+        for button in (self.live_button, self.experiment_button):
             button.setIconSize(QtCore.QSize(22, 22))
         self.live_button.setToolTip("Show the camera without saving")
         self.experiment_button.setToolTip("Save a recording of the length below")
-        self.live_button.clicked.connect(self.start_live)
-        self.experiment_button.clicked.connect(self.start_experiment)
-        self.stop_button.clicked.connect(self.stop)
+        self.live_button.clicked.connect(self.toggle_live)
+        self.experiment_button.clicked.connect(self.toggle_experiment)
+        self.button_looks = {}  # button -> what it shows now, to redraw only on a change
 
         self.frames_spin = QtWidgets.QSpinBox()
         self.frames_spin.setRange(1, 10_000_000)
         self.frames_spin.setSingleStep(500)
         self.frames_spin.setValue(DEFAULT_EXPERIMENT_FRAMES)
         self.frames_spin.setSuffix(" frames")
+        self.frames_spin.setToolTip("Length of an experiment")
         self.frames_spin.valueChanged.connect(self.update_duration_label)
         self.duration_label = QtWidgets.QLabel()
         self.duration_label.setObjectName("dimLabel")
-        length_form = QtWidgets.QFormLayout()
-        length_form.addRow("Length", self.frames_spin)
-        length_form.addRow("", self.duration_label)
+        length_row = QtWidgets.QHBoxLayout()
+        length_row.addWidget(self.frames_spin)
+        length_row.addWidget(self.duration_label, stretch=1)
+
+        acquisition_box = QtWidgets.QGroupBox("Acquisition")
+        acquisition_layout = QtWidgets.QVBoxLayout(acquisition_box)
+        acquisition_layout.addWidget(self.live_button)
+        acquisition_layout.addWidget(self.experiment_button)
+        acquisition_layout.addLayout(length_row)
+
+        # Laser: the gate and the park position, always in reach.
+        self.laser_button = QtWidgets.QPushButton()
+        self.laser_button.setObjectName("laserButton")
+        self.laser_button.setCheckable(True)
+        self.laser_button.setMinimumHeight(40)
+        theme.set_button_icon(self.laser_button, "zap")
+        self.laser_button.clicked.connect(self.toggle_laser)
+        self.park_button = QtWidgets.QPushButton("Park")
+        self.park_button.setMinimumHeight(40)
+        self.park_button.setToolTip("Stop any scan and send the mirrors to the park position")
+        self.park_button.clicked.connect(self.park_mirrors)
+        self.laser_note = QtWidgets.QLabel()
+        self.laser_note.setObjectName("dimLabel")
+        self.laser_note.setWordWrap(True)
+        laser_box = QtWidgets.QGroupBox("Laser")
+        laser_layout = QtWidgets.QGridLayout(laser_box)
+        laser_layout.addWidget(self.laser_button, 0, 0)
+        laser_layout.addWidget(self.park_button, 0, 1)
+        laser_layout.addWidget(self.laser_note, 1, 0, 1, 2)
+        laser_layout.setColumnStretch(0, 2)
+        laser_layout.setColumnStretch(1, 1)
 
         # Status
         self.state_label = QtWidgets.QLabel()
@@ -155,8 +183,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.disk_free_label = QtWidgets.QLabel()
         # Display only: the save folder is changed in Settings > App settings.
         self.save_folder_label = PathLabel()
-        # The laser state is always visible here, in every mode.
-        self.laser_label = QtWidgets.QLabel("off")
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
         theme.set_style_flag(self.error_label, "warning", True)
@@ -170,14 +196,11 @@ class MainWindow(QtWidgets.QMainWindow):
         status_form.addRow("Frame rate", self.frame_rate_label)
         status_form.addRow("Free disk space", self.disk_free_label)
         status_form.addRow("Save folder", self.save_folder_label)
-        status_form.addRow("Laser gate", self.laser_label)
         status_form.addRow(self.error_label)
 
         panel, layout = theme.make_side_panel()
-        layout.addWidget(self.live_button)
-        layout.addWidget(self.experiment_button)
-        layout.addLayout(length_form)
-        layout.addWidget(self.stop_button)
+        layout.addWidget(acquisition_box)
+        layout.addWidget(laser_box)
         layout.addStretch()
         layout.addWidget(status_box)
         return panel
@@ -231,6 +254,9 @@ class MainWindow(QtWidgets.QMainWindow):
             theme.icon("crosshair"), "Galvos and board...", self.edit_galvo_settings
         )
         self.settings_menu.addAction(theme.icon("zap"), "Opto laser...", self.edit_laser_settings)
+        self.settings_menu.addAction(
+            theme.icon("crosshair"), "Fiber scan...", self.edit_scan_settings
+        )
 
         self.camera_menu = self.menuBar().addMenu("Camera")
         camera_group = QtGui.QActionGroup(self)  # only one can be checked
@@ -270,7 +296,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camera_name = new_name
         self.recorder = new_engine.recorder
         self.board = new_engine.board
-        self.scan_view.set_board(self.board)
+        self.fiber_scan = new_engine.fiber_scan
+        self.scan_view.set_engine(self.board, self.fiber_scan)
         self.last_frame = None
         self.image_view.set_saturation_level(self.camera.max_value)
         self.update_camera_offset()
@@ -352,6 +379,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def edit_laser_settings(self):
         self.edit_hardware_settings("laser", "Opto laser")
 
+    def edit_scan_settings(self):
+        self.edit_hardware_settings("scan", "Fiber scan")
+
     def edit_hardware_settings(self, group, title):
         """One group of board settings, kept in the block "hardware" of the configuration file."""
         dialog = HardwareSettingsDialog(self.config.hardware, group, title, self)
@@ -415,6 +445,34 @@ class MainWindow(QtWidgets.QMainWindow):
         # Only the colors changed: nothing is recomputed and no trace is reset.
         self.trace_view.set_roi_colors([roi.color for roi in self.image_view.get_rois()])
 
+    def toggle_live(self):
+        """The Live button: start the live view, or stop it if it runs."""
+        if self.recorder.status()["running"]:
+            self.stop()
+        else:
+            self.start_live()
+
+    def toggle_experiment(self):
+        """The Experiment button: start a recording, or stop the one that runs."""
+        if self.recorder.status()["recording"]:
+            self.stop()
+        else:
+            self.start_experiment()
+
+    def toggle_laser(self, on):
+        try:
+            self.board.set_laser(on)
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "Laser", str(error))
+        self.update_board_status()
+
+    def park_mirrors(self):
+        try:
+            self.board.park()
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "Park", str(error))
+        self.update_board_status()
+
     def start_live(self):
         self.planned_frames = None
         try:
@@ -430,6 +488,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.image_view.get_rois(),
                 n_frames=n_frames,
                 fiber_set=self.image_view.fiber_set_label(),
+                # The fiber positions found by the last fiber scan, if there was one.
+                pii_sections={
+                    "galvo_calibration": result_for_pii(self.scan_view.calibration_result)
+                },
             )
         except Exception as error:
             QtWidgets.QMessageBox.warning(self, "Experiment", str(error))
@@ -439,7 +501,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_status()
 
     def stop(self):
-        """Stop everything: laser gate off, mirrors parked, camera stopped."""
+        """Stop everything: fiber scan, laser gate off, mirrors parked, camera stopped."""
         self.experiment_running = False
         try:
             self.board.make_safe()  # first, so the laser is off as early as possible
@@ -470,7 +532,7 @@ class MainWindow(QtWidgets.QMainWindow):
     # ----- experiment length -----
 
     def update_duration_label(self):
-        """Show the experiment length in seconds or minutes."""
+        """Show the experiment length in seconds or minutes, next to the number of frames."""
         try:
             frame_rate = float(self.camera.get_setting("frame_rate_hz"))
         except ValueError:
@@ -483,7 +545,7 @@ class MainWindow(QtWidgets.QMainWindow):
             duration = f"{seconds:.1f} s"
         else:
             duration = f"{seconds / 60:.1f} min"
-        self.duration_label.setText(f"= {duration} at {frame_rate:g} Hz")
+        self.duration_label.setText(f"= {duration} at {frame_rate:.0f} Hz")
 
     # ----- polling -----
 
@@ -513,9 +575,20 @@ class MainWindow(QtWidgets.QMainWindow):
         """Show what the board reports: in scan mode, and the laser state in the left panel."""
         self.board_status = self.board.status()
         self.scan_view.show_status(self.board_status)
-        laser_on = self.board_status["laser_on"]
-        self.laser_label.setText("ON" if laser_on else "off")
-        theme.set_style_flag(self.laser_label, "warning", laser_on)
+        self.scan_view.show_fiber_scan(self.fiber_scan.status())
+        status = self.board_status
+        laser_on = status["laser_on"]
+        self.laser_button.setChecked(laser_on)
+        self.laser_button.setText("Laser gate ON" if laser_on else "Laser gate off")
+        self.laser_button.setEnabled(status["open"] and (status["has_laser_gate"] or laser_on))
+        self.park_button.setEnabled(status["open"])
+        if not status["open"]:
+            self.laser_note.setText("The board is not connected.")
+        elif not status["has_laser_gate"]:
+            self.laser_note.setText("No gate line set (Settings > Opto laser).")
+        else:
+            self.laser_note.setText("")
+        self.laser_note.setVisible(self.laser_note.text() != "")
 
     def update_status(self):
         status = self.recorder.status()
@@ -525,6 +598,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # An experiment with a fixed length ends by itself. Tidy up once.
         if self.experiment_running and not recording:
             self.experiment_running = False
+            self.board.make_safe()  # the laser goes off when a recording ends
             self.recorder.stop()
             status = self.recorder.status()
             running = status["running"]
@@ -552,10 +626,17 @@ class MainWindow(QtWidgets.QMainWindow):
             self.save_folder_label.set_path(self.config.save_folder)
         self.error_label.setText(f"Error: {status['error']}" if status["error"] else "")
 
-        self.live_button.setEnabled(not running)
-        self.experiment_button.setEnabled(not recording)
-        board = self.board_status or {"scanning": False, "laser_on": False}
-        self.stop_button.setEnabled(running or recording or board["scanning"] or board["laser_on"])
+        # The button of the mode that runs reads "Stop"; the other one is disabled.
+        live = running and not recording
+        self.show_button(self.live_button, "Stop" if live else "Live", "square" if live else "play", live)
+        self.show_button(
+            self.experiment_button,
+            "Stop" if recording else "Experiment",
+            "square" if recording else "circle",
+            recording,
+        )
+        self.live_button.setEnabled(not recording)
+        self.experiment_button.setEnabled(recording or not running)
         self.frames_spin.setEnabled(not recording)
         self.settings_menu.setEnabled(not recording)
         self.camera_menu.setEnabled(not recording)
@@ -563,6 +644,16 @@ class MainWindow(QtWidgets.QMainWindow):
         if recording != self.is_recording:
             self.is_recording = recording
             self.image_view.set_locked(recording)
+
+    def show_button(self, button, text, icon_name, running):
+        """Text, icon and color of the Live or Experiment button (red while it runs)."""
+        look = (text, icon_name, running)
+        if self.button_looks.get(button) == look:
+            return
+        self.button_looks[button] = look
+        button.setText(text)
+        theme.set_button_icon(button, icon_name, theme.ACTIVE_THEME.accent_text)
+        theme.set_style_flag(button, "running", running)
 
     def closeEvent(self, event):
         self.timer.stop()

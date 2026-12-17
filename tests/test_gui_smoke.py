@@ -100,6 +100,13 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert len(x) == 20
         assert trace_view.bottom_combo.currentText() == "Trigger-aligned traces"
 
+        # While Live runs its button reads "Stop" and Experiment is disabled.
+        assert window.live_button.text().strip() == "Stop" and not window.experiment_button.isEnabled()
+        window.live_button.click()
+        process_events_for(app, 0.2)
+        assert window.live_button.text().strip() == "Live" and window.experiment_button.isEnabled()
+        assert not window.recorder.status()["running"]
+
         # Experiment of 40 frames: it ends by itself.
         window.experiment_button.click()
         process_events_for(app, 0.3)

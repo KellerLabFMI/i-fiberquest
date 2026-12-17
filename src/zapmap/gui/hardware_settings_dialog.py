@@ -1,5 +1,5 @@
 """Dialog with one group of hardware settings: "galvos" (NI board and galvo
-mirrors) or "laser" (opto laser).
+mirrors), "laser" (opto laser) or "scan" (fiber scan).
 
 The rows are built from the list the engine reports (daq.list_hardware_settings).
 """
@@ -27,6 +27,13 @@ class HardwareSettingsDialog(QtWidgets.QDialog):
             text += (
                 " The limits are enforced for every output: Go to, waveforms and, "
                 "later, protocols."
+            )
+        elif group == "scan":
+            text = (
+                "The fiber scan steps the mirrors over a square around the centre, "
+                "from centre - half width to centre + half width. It needs about "
+                "(frames skipped + 1) camera frames per grid point. OK also stops any "
+                "waveform and switches the laser gate off."
             )
         else:
             text += (

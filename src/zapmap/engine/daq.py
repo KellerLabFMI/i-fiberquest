@@ -49,6 +49,13 @@ HARDWARE_DEFAULTS = {
     "output_rate_hz": 10000,
     "max_frequency_hz": 200.0,
     "laser_gate_line": "",
+    # Fiber scan (engine/calibration.py)
+    "scan_centre_x_v": 0.0,
+    "scan_centre_y_v": 0.0,
+    "scan_half_width_v": 1.0,
+    "scan_points": 20,
+    "scan_fine_points": 9,
+    "scan_frames_skipped": 2,
 }
 # The galvo driver accepts at most this voltage, whatever the limits say.
 MAX_GALVO_V = 10.0
@@ -63,15 +70,20 @@ def hardware_values(values=None):
     return merged
 
 
-# The settings that belong to the laser. They have their own settings window.
+# The settings that belong to the laser and to the fiber scan. Each group has
+# its own settings window.
 LASER_SETTING_NAMES = ["laser_gate_line"]
+SCAN_SETTING_NAMES = [
+    "scan_centre_x_v", "scan_centre_y_v", "scan_half_width_v",
+    "scan_points", "scan_fine_points", "scan_frames_skipped",
+]
 
 
 def list_hardware_settings(values=None, group=None):
     """The hardware settings as a list of Setting, for the settings windows.
 
     group: "galvos" gives the board and mirror settings, "laser" the laser
-    settings, None all of them.
+    settings, "scan" the fiber scan settings, None all of them.
     """
     v = hardware_values(values)
     settings = [
@@ -94,11 +106,20 @@ def list_hardware_settings(values=None, group=None):
         Setting("output_rate_hz", "Waveform output rate", "int", v["output_rate_hz"], 100, 100000, unit="samples/s"),
         Setting("max_frequency_hz", "Fastest waveform allowed", "float", v["max_frequency_hz"], 0.1, 5000.0, unit="Hz"),
         Setting("laser_gate_line", "Laser gate line (empty: none)", "string", v["laser_gate_line"]),
+        Setting("scan_centre_x_v", "Centre of the scan X", "float", v["scan_centre_x_v"], -MAX_GALVO_V, MAX_GALVO_V, unit="V"),
+        Setting("scan_centre_y_v", "Centre of the scan Y", "float", v["scan_centre_y_v"], -MAX_GALVO_V, MAX_GALVO_V, unit="V"),
+        Setting("scan_half_width_v", "Half width of the scan (±)", "float", v["scan_half_width_v"], 0.001, MAX_GALVO_V, unit="V"),
+        Setting("scan_points", "Grid points per side", "int", v["scan_points"], 3, 200),
+        Setting("scan_fine_points", "Fine grid points per side (0: no fine scan)", "int", v["scan_fine_points"], 0, 51),
+        Setting("scan_frames_skipped", "Frames skipped after each move", "int", v["scan_frames_skipped"], 0, 20),
     ]
     if group == "laser":
         return [setting for setting in settings if setting.name in LASER_SETTING_NAMES]
+    if group == "scan":
+        return [setting for setting in settings if setting.name in SCAN_SETTING_NAMES]
     if group == "galvos":
-        return [setting for setting in settings if setting.name not in LASER_SETTING_NAMES]
+        other = LASER_SETTING_NAMES + SCAN_SETTING_NAMES
+        return [setting for setting in settings if setting.name not in other]
     return settings
 
 
@@ -113,6 +134,9 @@ class Board:
         self.is_open = False
         self.error = ""  # the last problem, shown in the window
         self.laser_on = False
+        # True while a fiber scan runs without a gate line: the user has switched
+        # the laser on by hand. Only the simulated camera looks at this.
+        self.laser_assumed_on = False
         self._x_v = 0.0
         self._y_v = 0.0
         # While a waveform plays: (x array, y array, rate, time it started, description)

@@ -204,9 +204,19 @@ class SimulatedCamera(Camera):
     STIM_POWERS_MW = [1.0, 2.0, 5.0]
     STIM_RESPONSE_PER_MW = 0.03  # fraction of the fiber brightness
     STIM_DECAY_S = 0.4
+    # Simulated laser spot: where on the sensor the laser lands for given galvo
+    # volts (a scale, a small rotation and a shift), and how much brighter a fiber
+    # gets when the spot is on it (autofluorescence).
+    SPOT_PIXELS_PER_VOLT = 400.0
+    SPOT_ROTATION_DEG = 3.0
+    SPOT_AT_ZERO_VOLTS = (612.0, 592.0)
+    SPOT_GAIN = 4.0
 
     def __init__(self):
         super().__init__()
+        # A function that returns (galvo x volts, galvo y volts, laser on), or None.
+        # Set by the acquisition process, so the simulated fibers react to the laser.
+        self.laser_spot = None
         self._add_setting(Setting("exposure_ms", "Exposure", "float", 10.0, 0.1, 10000.0, unit="ms"))
         self._add_setting(Setting("frame_rate_hz", "Frame rate", "float", 50.0, 0.1, 200.0, unit="Hz"))
         self._add_setting(Setting("binning", "Binning", "choice", 1, choices=[1, 2, 4]))
@@ -345,8 +355,29 @@ class SimulatedCamera(Camera):
 
         self._stim_response *= np.exp(-self._frame_period_s / self.STIM_DECAY_S)
         return self._fiber_brightness * (
-            1.0 + sines + noise + self._transient + self._stim_response
+            1.0 + sines + noise + self._transient + self._stim_response + self._spot_glow()
         )
+
+    def spot_pixel(self, x_v, y_v):
+        """Sensor pixel (x, y) where the simulated laser lands for these galvo volts."""
+        angle = np.deg2rad(self.SPOT_ROTATION_DEG)
+        scale = self.SPOT_PIXELS_PER_VOLT
+        x = self.SPOT_AT_ZERO_VOLTS[0] + scale * (np.cos(angle) * x_v - np.sin(angle) * y_v)
+        y = self.SPOT_AT_ZERO_VOLTS[1] + scale * (np.sin(angle) * x_v + np.cos(angle) * y_v)
+        return x, y
+
+    def _spot_glow(self):
+        """Extra brightness of each fiber from the laser spot (0 when the laser is off)."""
+        if self.laser_spot is None:
+            return 0.0
+        x_v, y_v, laser_on = self.laser_spot()
+        if not laser_on:
+            return 0.0
+        spot_x, spot_y = self.spot_pixel(x_v, y_v)
+        centres = np.array(self._fiber_centres)
+        distance = np.hypot(centres[:, 0] - spot_x, centres[:, 1] - spot_y)
+        # Full glow while the spot is on the fiber, falling off quickly at its edge.
+        return self.SPOT_GAIN * np.exp(-((distance / self.FIBER_RADIUS) ** 6))
 
     def _simulated_stimulation(self):
         """Now and then pretend that the laser stimulated the mouse.

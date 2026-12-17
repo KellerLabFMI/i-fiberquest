@@ -45,6 +45,7 @@ import threading
 import time
 from multiprocessing.connection import Client, Listener
 
+from zapmap.engine.calibration import FiberScan
 from zapmap.engine.camera import create_camera
 from zapmap.engine.daq import create_board
 from zapmap.engine.log import start_log_file
@@ -134,6 +135,7 @@ class EngineProcess:
         self.camera = RemoteCamera(self._link)
         self.recorder = RemoteRecorder(self._link, config)
         self.board = RemoteBoard(self._link)
+        self.fiber_scan = RemoteFiberScan(self._link)
 
     def is_alive(self):
         return self._process.poll() is None
@@ -187,7 +189,9 @@ class RemoteRecorder:
     def start_preview(self):
         return self._link.call("recorder", "start_preview")
 
-    def start_recording(self, rois, trigger_mode="internal", n_frames=None, fiber_set=""):
+    def start_recording(
+        self, rois, trigger_mode="internal", n_frames=None, fiber_set="", pii_sections=None
+    ):
         self._link.call("recorder", "set_config", self.config)
         return self._link.call(
             "recorder",
@@ -196,6 +200,7 @@ class RemoteRecorder:
             trigger_mode=trigger_mode,
             n_frames=n_frames,
             fiber_set=fiber_set,
+            pii_sections=pii_sections,
         )
 
     def stop(self):
@@ -255,6 +260,26 @@ class RemoteBoard:
 
     def status(self):
         return self._link.call("board", "status")
+
+
+class RemoteFiberScan:
+    """Same methods as FiberScan (engine/calibration.py); it runs in the acquisition process."""
+
+    def __init__(self, link):
+        self._link = link
+
+    def start(self):
+        return self._link.call("fiber_scan", "start")
+
+    def stop(self):
+        return self._link.call("fiber_scan", "stop")
+
+    def status(self):
+        return self._link.call("fiber_scan", "status")
+
+
+# Board commands that are still allowed while a fiber scan moves the mirrors.
+BOARD_COMMANDS_DURING_SCAN = ("status", "waveform_path")
 
 
 # --- the acquisition process -----------------------------------------------------
@@ -350,8 +375,25 @@ def main():
         pass  # already logged; board.error says why
     targets = {"camera": camera, "recorder": recorder, "board": board}
 
+    # The simulated camera shows the fibers glow where the laser points.
+    if hasattr(camera, "laser_spot"):
+        def laser_spot():
+            board = targets["board"]
+            return (*board.position(), board.laser_on or board.laser_assumed_on)
+
+        camera.laser_spot = laser_spot
+
+    fiber_scan = FiberScan(lambda: targets["board"], recorder, camera)
+    targets["fiber_scan"] = fiber_scan
+
+    def make_safe():
+        """Stop a fiber scan, then laser gate off and mirrors parked."""
+        fiber_scan.stop()
+        targets["board"].make_safe()
+
     def configure_board(hardware):
         """Close the board and open the one described by these settings."""
+        fiber_scan.stop()
         targets["board"].close()
         targets["board"] = create_board(hardware)
         targets["board"].open()
@@ -364,7 +406,7 @@ def main():
                 command = connection.recv()
             except (EOFError, OSError):
                 # The window is gone. Nobody can see or stop the laser now.
-                targets["board"].make_safe()
+                make_safe()
                 if not (rescue_window_module and recorder.status()["recording"]):
                     break  # nothing is being recorded: close everything and end
                 # A recording is running: it goes on to its end. Show a small
@@ -383,7 +425,16 @@ def main():
                 break  # normal end
             target_name, attribute_name, arguments, keyword_arguments = command
             try:
-                attribute = getattr(targets[target_name], attribute_name)
+                if target_name == "board" and attribute_name == "make_safe":
+                    attribute = make_safe
+                elif (
+                    target_name == "board"
+                    and fiber_scan.is_running()
+                    and attribute_name not in BOARD_COMMANDS_DURING_SCAN
+                ):
+                    raise RuntimeError("A fiber scan is running. Stop it first.")
+                else:
+                    attribute = getattr(targets[target_name], attribute_name)
                 if callable(attribute):
                     result = attribute(*arguments, **keyword_arguments)
                 else:
@@ -395,6 +446,7 @@ def main():
                 _send_answer(connection, "ok", result)
     finally:
         try:
+            fiber_scan.stop()
             targets["board"].close()  # laser off, mirrors parked
         finally:
             recorder.close()  # stops acquisition, closes the files and the camera

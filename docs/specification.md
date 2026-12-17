@@ -314,8 +314,27 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 - The board lives in the acquisition process next to the camera (`engine/daq.py`, `Board` with `NiBoard` and `SimulatedBoard`). A board that cannot be opened does not stop the camera; the reason is shown in scan mode.
 - Scan mode (between Image and Traces): the live image, "Go to" X and Y in volts, Park, and standard waveforms (sine, triangle, step between two points, circle, raster; `engine/waveforms.py`) with frequency, amplitude and offset. A waveform is played by the board's own sample clock and repeated by the board. A small plot shows the limits, the waveform and the mirror position.
 - Limits are checked in the engine before anything is sent: a position or waveform outside the galvo limits, or faster than the fastest waveform allowed, is refused.
-- Laser gate: off unless the "Laser gate" button in scan mode is pressed. Its state is always shown in the Status box. Stop in the left panel, closing the app, the window disappearing, new hardware settings and any board error switch the gate off, stop the waveform and park the mirrors (`Board.make_safe`).
-- Not built yet: galvo calibration against the camera, aiming at fiber ROIs, laser power, camera triggers and aux recording by the board, protocols.
+- Laser gate: off unless the "Laser gate" button in the left panel is pressed. Stop in the left panel, closing the app, the window disappearing, new hardware settings and any board error switch the gate off, stop the waveform and park the mirrors (`Board.make_safe`).
+- Not built yet: laser power, camera triggers and aux recording by the board, protocols.
+
+### 8.8 Fiber scan: the galvo calibration (Decided, 17 December 2026; simulated only, not tested on the rig)
+
+- Why: the camera cannot see the blue laser spot (the emission filter blocks it), but a fiber glows when the laser hits it. There is no separate calibration with a fluorescent slide.
+- One button, "Find fibers", in scan mode (page "Fibers"). To be done at the start of each experiment. It needs Live, one ROI per fiber and the laser at low power.
+- The scan (`engine/calibration.py`, runs in the acquisition process): the mirrors are stepped over a square grid (default 20 x 20 points, ± 1 V around 0); at each point the mean of every fiber ROI is read from one camera frame. This gives one map per fiber. The fiber is the connected bright region of its map, and its galvo voltage is the middle of that region. Then a finer grid (default 9 x 9) is scanned around each fiber found.
+- Timing: no hardware link between mirrors and frames yet. After each move the scan lets 2 frames pass and uses the next one, so it takes about 3 frames per point (about 40 s at 50 Hz with 4 fibers). When the board triggers the camera this can become much faster.
+- The laser gate is opened for the scan and closed at its end, also after Stop or an error; the mirrors are parked. Without a gate line the user switches the laser on by hand. Other board commands are refused while a scan runs.
+- With 3 or more fibers found that are not on one line, the straight (affine) relation between galvo volts and sensor pixels is fitted from the fiber voltages and the ROI centres (in sensor pixels, so it does not depend on the camera region or binning). The fit error in pixels is shown. Not used yet; it is for aiming at any pixel later.
+- Shown: a map of the scan in galvo volts with one color per fiber and a cross at each fiber found, and a list of the fibers with their voltages and a "Go to" button each.
+- Saved: the `.pii` of every recording gets a section `[galvo_calibration]` with the time of the scan, the voltages of each fiber and the two fitted matrices.
+- Settings (Settings > Fiber scan): centre, half width, grid points, fine grid points, frames skipped after each move.
+- A fiber counts as found if its region stands out from its map by 5 times the scatter of the map. How strong the autofluorescence really is, and whether the mouse's own signal disturbs the scan, has to be seen on the rig.
+
+### 8.9 Left panel (Decided, 17 December 2026)
+
+- Group "Acquisition": Live (play icon) and Experiment (circle icon). The button of the mode that runs turns red and reads "Stop"; the other button is disabled meanwhile. Under them, on one line, the experiment length in frames and its duration.
+- Group "Laser": a toggle button for the laser gate and a Park button. The gate state is always visible here.
+- Stopping Live or an experiment, and the end of an experiment, also switch the laser gate off and park the mirrors.
 
 ## 9. Safety and reliability
 

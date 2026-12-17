@@ -106,8 +106,12 @@ def read_pid(path):
 # --- .pii camera settings ----------------------------------------------------
 
 
-def write_pii(path, settings, n_frames, camera_model, trigger_mode="internal", fiber_set=""):
+def write_pii(
+    path, settings, n_frames, camera_model, trigger_mode="internal", fiber_set="", sections=None
+):
     """Write the camera settings text file (.wii style: [section], name = value).
+
+    sections: more sections to add, {section name: {name: text}}.
 
     settings: a dictionary {name: value} or the list from camera.list_settings().
     All settings are written, so frame rate, exposure, camera ROI, binning and
@@ -126,6 +130,9 @@ def write_pii(path, settings, n_frames, camera_model, trigger_mode="internal", f
     }
     for name, value in settings.items():
         pii["camera"][name] = str(value)
+    for section_name, lines in (sections or {}).items():
+        if lines:
+            pii[section_name] = {str(name): str(value) for name, value in lines.items()}
 
     with open(path, "w", encoding="utf-8") as f:
         pii.write(f)

@@ -162,6 +162,9 @@ QPushButton#liveButton, QPushButton#experimentButton, QPushButton#stopButton {{
 QPushButton#liveButton {{ background-color: {theme.live}; }}
 QPushButton#experimentButton {{ background-color: {theme.experiment}; }}
 QPushButton#stopButton {{ background-color: {theme.stop}; }}
+QPushButton#liveButton[running="true"], QPushButton#experimentButton[running="true"] {{
+    background-color: {theme.stop};
+}}
 QPushButton#liveButton:disabled, QPushButton#experimentButton:disabled,
 QPushButton#stopButton:disabled {{
     background-color: {theme.button};

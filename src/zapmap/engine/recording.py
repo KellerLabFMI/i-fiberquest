@@ -93,6 +93,7 @@ class Recorder:
         self._stim_events = deque(maxlen=MAX_TRACE_SAMPLES)  # (frame number, power)
         self._latest_frame = None
         self._latest_frame_id = 0  # goes up by one with every frame, never reset
+        self._latest_means = (0, np.zeros(0), [])  # (frame id, ROI means, the ROIs used)
         self._frame_times = deque(maxlen=50)  # arrival times, for the measured frame rate
 
         self._running = False
@@ -130,6 +131,15 @@ class Recorder:
             if self._latest_frame is None or self._latest_frame_id == known_id:
                 return None
             return self._latest_frame_id, self._latest_frame
+
+    def latest_roi_means(self):
+        """Return (frame id, ROI means, ROIs) of the newest frame.
+
+        The frame id goes up by one with every frame and is never reset; it is 0
+        before the first frame. Used by the fiber scan, which runs in this process.
+        """
+        with self._lock:
+            return self._latest_means
 
     def set_config(self, config):
         """Use a new configuration (save folder, stackID file) from the next recording on."""
@@ -196,8 +206,13 @@ class Recorder:
         self._frames_to_record = None
         self._start_acquisition("internal")
 
-    def start_recording(self, rois, trigger_mode="internal", n_frames=None, fiber_set=""):
+    def start_recording(
+        self, rois, trigger_mode="internal", n_frames=None, fiber_set="", pii_sections=None
+    ):
         """Start saving a new recording. Returns the stack name, for example "S1-T12".
+
+        pii_sections: more sections for the .pii, {section name: {name: text}},
+        for example the galvo calibration in use.
 
         fiber_set: name of the fiber set the ROIs come from; written to the .pii.
 
@@ -237,7 +252,8 @@ class Recorder:
         # Open all files first; the camera starts only if that worked.
         files.save_rois(save_folder / f"{name}_rois.csv", rois)
         files.write_pii(
-            pii_path, self.camera.list_settings(), 0, self.camera.model, trigger_mode, fiber_set
+            pii_path, self.camera.list_settings(), 0, self.camera.model, trigger_mode, fiber_set,
+            pii_sections,
         )
         pid_writer = files.PidWriter(pid_path)
         trace_writer = files.TraceWriter(
@@ -255,7 +271,8 @@ class Recorder:
         self._writer_thread = threading.Thread(
             target=self._writer_loop,
             args=(
-                pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode, fiber_set
+                pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode, fiber_set,
+                pii_sections,
             ),
             name="zapmap-writer",
         )
@@ -353,6 +370,7 @@ class Recorder:
                 with self._lock:
                     self._latest_frame = frame
                     self._latest_frame_id += 1
+                    self._latest_means = (self._latest_frame_id, means, rois)
                     self._frame_times.append(time.perf_counter())
                     if rois_version == self._rois_version:  # ROIs did not change meanwhile
                         self._trace_samples.append((frame_number, means))
@@ -377,7 +395,8 @@ class Recorder:
                 self._running = False
 
     def _writer_loop(
-        self, pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode, fiber_set
+        self, pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode,
+        fiber_set, pii_sections,
     ):
         """Write every frame from the queue to the files, then close them."""
         failed = False
@@ -418,6 +437,7 @@ class Recorder:
                     self.camera.model,
                     trigger_mode,
                     fiber_set,
+                    pii_sections,
                 )
             except Exception as error:
                 self._set_error(f"Writing the .pii file failed: {error}")

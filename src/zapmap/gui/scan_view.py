@@ -1,8 +1,11 @@
-"""Scan mode: move the galvo mirrors by hand and play standard waveforms.
+"""Scan mode: find the fibers with the laser, and move the galvo mirrors by hand.
 
-Left: the live camera image, to see the laser spot move.
-Right panel: board state, "Go to" and Park, waveforms with Start and Stop, a
-small plot of the mirror voltages, and the laser gate switch.
+Left: the live camera image and, after a fiber scan, the map of the scan.
+Right panel, page "Fibers": the fiber scan ("Find fibers"), its result and a
+"Go to" button per fiber.
+Right panel, page "Manual": "Go to" and Park, waveforms with Start and Stop, a
+small plot of the mirror voltages. The laser gate switch is in the left panel
+of the main window.
 
 This view only sends commands to the board in the engine and shows what the
 board reports. The voltage limits and the laser safety are in the engine
@@ -11,7 +14,7 @@ board reports. The voltage limits and the laser safety are in the engine
 
 import numpy as np
 import pyqtgraph as pg
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from zapmap.engine.waveforms import WAVEFORM_KINDS, make_waveform
 from zapmap.gui import theme
@@ -21,11 +24,16 @@ PREVIEW_RATE_FACTOR = 200
 
 
 class ScanView(QtWidgets.QWidget):
-    def __init__(self, board):
-        """board: the engine's board (EngineProcess.board)."""
+    def __init__(self, board, fiber_scan):
+        """board, fiber_scan: the engine's board and fiber scan (EngineProcess)."""
         super().__init__()
         self.board = board
+        self.fiber_scan = fiber_scan
         self.last_status = None
+        self.scan_running = False
+        self.shown_result_key = None
+        # The last scan that found at least one fiber. Written to the .pii of recordings.
+        self.calibration_result = None
 
         # Live image
         self.graphics = pg.GraphicsLayoutWidget()
@@ -36,15 +44,29 @@ class ScanView(QtWidgets.QWidget):
         self.image_item.setPos(-0.5, -0.5)
         self.image_plot.addItem(self.image_item)
 
+        # Map of the fiber scan: galvo volts on both axes, one color per fiber.
+        self.map_plot = self.graphics.addPlot()
+        self.map_plot.setAspectLocked(True)
+        self.map_plot.setLabel("bottom", "Galvo X (V)")
+        self.map_plot.setLabel("left", "Galvo Y (V)")
+        self.map_plot.setTitle("Fiber scan")
+        self.map_item = pg.ImageItem(axisOrder="row-major")
+        self.map_plot.addItem(self.map_item)
+        self.map_markers = pg.ScatterPlotItem(symbol="+", size=14, pen=pg.mkPen("w", width=2))
+        self.map_plot.addItem(self.map_markers)
+        self.map_labels = []
+        self.map_plot.hide()
+
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.graphics)
         layout.addWidget(self.build_right_panel())
         self.update_preview()
 
-    def set_board(self, board):
-        """Use the board of a new engine (after the camera was changed)."""
+    def set_engine(self, board, fiber_scan):
+        """Use the board and fiber scan of a new engine (after the camera was changed)."""
         self.board = board
+        self.fiber_scan = fiber_scan
 
     # ----- building -----
 
@@ -159,26 +181,52 @@ class ScanView(QtWidgets.QWidget):
             pen=None, symbol="o", symbolSize=9, symbolBrush=colors.accent, symbolPen=None
         )
 
-        # Laser gate. Off unless this button is pressed.
-        self.laser_button = QtWidgets.QPushButton("Laser gate is OFF")
-        self.laser_button.setObjectName("laserButton")
-        self.laser_button.setCheckable(True)
-        self.laser_button.clicked.connect(self.toggle_laser)
-        self.laser_note = QtWidgets.QLabel()
-        self.laser_note.setWordWrap(True)
-        laser_box = QtWidgets.QGroupBox("Laser")
-        laser_layout = QtWidgets.QVBoxLayout(laser_box)
-        laser_layout.addWidget(self.laser_button)
-        laser_layout.addWidget(self.laser_note)
+        manual_page = QtWidgets.QWidget()
+        manual_layout = QtWidgets.QVBoxLayout(manual_page)
+        manual_layout.addWidget(mirror_box)
+        manual_layout.addWidget(waveform_box)
+        manual_layout.addWidget(self.volt_plot)
+        manual_layout.addStretch()
+
+        self.tabs = QtWidgets.QTabWidget()
+        self.tabs.addTab(self.build_fibers_page(), "Fibers")
+        self.tabs.addTab(manual_page, "Manual")
 
         panel, layout = theme.make_side_panel()
         layout.addWidget(board_box)
-        layout.addWidget(mirror_box)
-        layout.addWidget(waveform_box)
-        layout.addWidget(self.volt_plot)
-        layout.addWidget(laser_box)
-        layout.addStretch()
+        layout.addWidget(self.tabs, stretch=1)
         return panel
+
+    def build_fibers_page(self):
+        """The fiber scan: one button, its progress, and the fibers it found."""
+        self.find_button = QtWidgets.QPushButton("Find fibers")
+        self.find_button.setMinimumHeight(40)
+        theme.set_button_icon(self.find_button, "crosshair")
+        self.find_button.setToolTip(
+            "Step the laser over a square and find where each fiber ROI lights up.\n"
+            "Needs Live, one ROI per fiber and the laser at low power.\n"
+            "The scan range is in Settings > Fiber scan."
+        )
+        self.find_button.clicked.connect(self.toggle_fiber_scan)
+        self.scan_progress = QtWidgets.QProgressBar()
+        self.scan_progress.setTextVisible(True)
+        self.scan_message = QtWidgets.QLabel(
+            "Start Live, draw one ROI per fiber, set the laser to low power, then press "
+            "Find fibers."
+        )
+        self.scan_message.setWordWrap(True)
+        self.fiber_rows = QtWidgets.QWidget()
+        self.fiber_rows_layout = QtWidgets.QGridLayout(self.fiber_rows)
+        self.fiber_rows_layout.setContentsMargins(0, 0, 0, 0)
+
+        page = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(page)
+        layout.addWidget(self.find_button)
+        layout.addWidget(self.scan_progress)
+        layout.addWidget(self.scan_message)
+        layout.addWidget(self.fiber_rows)
+        layout.addStretch()
+        return page
 
     # ----- commands -----
 
@@ -212,8 +260,124 @@ class ScanView(QtWidgets.QWidget):
     def stop_scan(self):
         self.run(self.board.stop_waveform)
 
-    def toggle_laser(self, on):
-        self.run(self.board.set_laser, on)
+    # ----- fiber scan -----
+
+    def toggle_fiber_scan(self):
+        """The "Find fibers" button: start the scan, or stop the one that runs."""
+        try:
+            if self.scan_running:
+                self.fiber_scan.stop()
+            else:
+                self.fiber_scan.start()
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "Find fibers", str(error))
+        self.refresh_fiber_scan()
+
+    def refresh_fiber_scan(self):
+        """Ask the engine how the fiber scan is going and show it."""
+        try:
+            self.show_fiber_scan(self.fiber_scan.status())
+        except Exception as error:
+            self.scan_message.setText(str(error))
+
+    def show_fiber_scan(self, status):
+        running = status["running"]
+        self.scan_running = running
+        self.find_button.setText(" Stop the scan" if running else " Find fibers")
+        self.scan_progress.setMaximum(max(status["total"], 1))
+        self.scan_progress.setValue(status["done"])
+        self.scan_progress.setFormat(f"{status['phase']}  %v / %m" if status["phase"] else "")
+        for widget in (self.go_button, self.park_button, self.start_button):
+            widget.setEnabled(widget.isEnabled() and not running)
+
+        result = status["result"]
+        if status["error"]:
+            self.scan_message.setText(f"Scan failed: {status['error']}")
+            theme.set_style_flag(self.scan_message, "warning", True)
+        elif result is not None and not running:
+            self.scan_message.setText(result["message"].capitalize() + ".")
+            all_found = all(fiber["found"] for fiber in result["fibers"])
+            theme.set_style_flag(self.scan_message, "warning", not all_found)
+        elif running:
+            self.scan_message.setText("Scanning. The laser gate is open.")
+            theme.set_style_flag(self.scan_message, "warning", False)
+        if result is None:
+            return
+
+        # Redraw only when something new arrived.
+        key = (result["time"], status["done"], running)
+        if key == self.shown_result_key:
+            return
+        self.shown_result_key = key
+        self.show_scan_map(result)
+        if not running:
+            self.show_fiber_rows(result)
+            if any(fiber["found"] for fiber in result["fibers"]):
+                self.calibration_result = result
+
+    def fiber_color(self, index, fiber):
+        return QtGui.QColor(fiber["color"] or theme.trace_color(index))
+
+    def show_scan_map(self, result):
+        """One picture of all fiber maps: each fiber in its ROI color, brighter where it lit up."""
+        maps = np.asarray(result["maps"], dtype=float)
+        x_values, y_values = result["x_values"], result["y_values"]
+        picture = np.zeros(maps.shape[1:] + (3,))
+        for index, fiber in enumerate(result["fibers"]):
+            fiber_map = maps[index]
+            if not np.isfinite(fiber_map).any():
+                continue
+            baseline = np.nanmedian(fiber_map)
+            height = np.nanmax(fiber_map) - baseline
+            if height <= 0:
+                continue
+            shape = np.clip(np.nan_to_num((fiber_map - baseline) / height, nan=0.0), 0.0, 1.0)
+            color = self.fiber_color(index, fiber)
+            picture += shape[:, :, None] * np.array([color.redF(), color.greenF(), color.blueF()])
+        self.map_item.setImage((np.clip(picture, 0, 1) * 255).astype(np.uint8), levels=(0, 255))
+        x_step = x_values[1] - x_values[0]
+        y_step = y_values[1] - y_values[0]
+        self.map_item.setRect(
+            QtCore.QRectF(
+                x_values[0] - x_step / 2, y_values[0] - y_step / 2,
+                x_step * len(x_values), y_step * len(y_values),
+            )
+        )
+        # A cross and the fiber number where each fiber was found.
+        for label in self.map_labels:
+            self.map_plot.removeItem(label)
+        self.map_labels = []
+        found = [fiber for fiber in result["fibers"] if fiber["found"] and "x_v" in fiber]
+        self.map_markers.setData([fiber["x_v"] for fiber in found], [fiber["y_v"] for fiber in found])
+        for fiber in found:
+            label = pg.TextItem(str(fiber["number"]), color="w", anchor=(0, 1))
+            label.setPos(fiber["x_v"], fiber["y_v"])
+            self.map_plot.addItem(label)
+            self.map_labels.append(label)
+        self.map_plot.show()
+
+    def show_fiber_rows(self, result):
+        """One row per fiber: number, name, the voltages found and a "Go to" button."""
+        while self.fiber_rows_layout.count():
+            item = self.fiber_rows_layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        for row, fiber in enumerate(result["fibers"]):
+            name = QtWidgets.QLabel(f"{fiber['number']} {fiber['name']}")
+            name.setStyleSheet(f"color: {self.fiber_color(row, fiber).name()};")
+            self.fiber_rows_layout.addWidget(name, row, 0)
+            if not fiber["found"]:
+                missing = QtWidgets.QLabel("not found")
+                theme.set_style_flag(missing, "warning", True)
+                self.fiber_rows_layout.addWidget(missing, row, 1)
+                continue
+            x_v, y_v = fiber["x_v"], fiber["y_v"]
+            self.fiber_rows_layout.addWidget(QtWidgets.QLabel(f"{x_v:.3f}, {y_v:.3f} V"), row, 1)
+            go_button = QtWidgets.QPushButton("Go to")
+            go_button.setToolTip("Point the mirrors at this fiber. The laser gate is not changed.")
+            # x_v=..., y_v=... keep the values of this turn of the loop.
+            go_button.clicked.connect(lambda checked, x_v=x_v, y_v=y_v: self.run(self.board.go_to, x_v, y_v))
+            self.fiber_rows_layout.addWidget(go_button, row, 2)
 
     # ----- display -----
 
@@ -299,15 +463,3 @@ class ScanView(QtWidgets.QWidget):
         for widget in (self.go_button, self.park_button, self.start_button):
             widget.setEnabled(is_open)
         self.stop_button.setEnabled(is_open and scanning)
-
-        laser_on = status["laser_on"]
-        self.laser_button.setChecked(laser_on)
-        self.laser_button.setText("LASER GATE IS ON (click to switch off)" if laser_on else "Laser gate is OFF")
-        self.laser_button.setEnabled(is_open and (status["has_laser_gate"] or laser_on))
-        if status["has_laser_gate"]:
-            self.laser_note.setText(
-                "The gate is switched off by this button, by Stop in the left panel, "
-                "by closing the app and after any board error."
-            )
-        else:
-            self.laser_note.setText("No laser gate line is set (Settings > Opto laser).")
