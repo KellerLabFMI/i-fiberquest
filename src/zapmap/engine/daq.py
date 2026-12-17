@@ -63,10 +63,18 @@ def hardware_values(values=None):
     return merged
 
 
-def list_hardware_settings(values=None):
-    """The hardware settings as a list of Setting, for the settings window."""
+# The settings that belong to the laser. They have their own settings window.
+LASER_SETTING_NAMES = ["laser_gate_line"]
+
+
+def list_hardware_settings(values=None, group=None):
+    """The hardware settings as a list of Setting, for the settings windows.
+
+    group: "galvos" gives the board and mirror settings, "laser" the laser
+    settings, None all of them.
+    """
     v = hardware_values(values)
-    return [
+    settings = [
         Setting("board", "Board", "choice", v["board"], choices=list(BOARD_NAMES)),
         Setting("device", "NI device name", "string", v["device"]),
         Setting("galvo_x_channel", "Galvo X output", "string", v["galvo_x_channel"]),
@@ -87,6 +95,11 @@ def list_hardware_settings(values=None):
         Setting("max_frequency_hz", "Fastest waveform allowed", "float", v["max_frequency_hz"], 0.1, 5000.0, unit="Hz"),
         Setting("laser_gate_line", "Laser gate line (empty: none)", "string", v["laser_gate_line"]),
     ]
+    if group == "laser":
+        return [setting for setting in settings if setting.name in LASER_SETTING_NAMES]
+    if group == "galvos":
+        return [setting for setting in settings if setting.name not in LASER_SETTING_NAMES]
+    return settings
 
 
 class Board:
@@ -178,7 +191,7 @@ class Board:
         if frequency_hz > self.hardware["max_frequency_hz"]:
             raise ValueError(
                 f"{frequency_hz:g} Hz is faster than the fastest waveform allowed "
-                f"({self.hardware['max_frequency_hz']:g} Hz, see the hardware settings)."
+                f"({self.hardware['max_frequency_hz']:g} Hz, see Settings > Galvos and board)."
             )
         rate = float(self.hardware["output_rate_hz"])
         x, y = make_waveform(
@@ -206,7 +219,7 @@ class Board:
             self._guarded(self._laser_off)
             return
         if not self.has_laser_gate():
-            raise ValueError("No laser gate line is set in the hardware settings.")
+            raise ValueError("No laser gate line is set (Settings > Opto laser).")
         self._guarded(self._hw_laser_gate, True)
         self.laser_on = True
         log.info("Laser gate ON")
@@ -272,7 +285,7 @@ class Board:
             if largest > limit + 1e-9:
                 raise ValueError(
                     f"Galvo {name.upper()} would go to {largest:.3f} V. "
-                    f"The limit is ±{limit:g} V (see the hardware settings)."
+                    f"The limit is ±{limit:g} V (see Settings > Galvos and board)."
                 )
 
     def _guarded(self, function, *arguments):

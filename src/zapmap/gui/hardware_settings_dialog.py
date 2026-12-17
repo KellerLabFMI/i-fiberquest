@@ -1,4 +1,5 @@
-"""Dialog with the hardware settings: NI board, galvo mirrors, laser gate.
+"""Dialog with one group of hardware settings: "galvos" (NI board and galvo
+mirrors) or "laser" (opto laser).
 
 The rows are built from the list the engine reports (daq.list_hardware_settings).
 """
@@ -10,18 +11,29 @@ from zapmap.gui.settings_form import SettingsForm
 
 
 class HardwareSettingsDialog(QtWidgets.QDialog):
-    def __init__(self, hardware, parent=None):
-        """hardware: the dictionary from the configuration (missing values get defaults)."""
+    def __init__(self, hardware, group, title, parent=None):
+        """hardware: the dictionary from the configuration (missing values get defaults).
+        group: "galvos" or "laser"."""
         super().__init__(parent)
-        self.setWindowTitle("Hardware settings")
+        self.setWindowTitle(title)
         self.form = SettingsForm()
-        self.form.rebuild(list_hardware_settings(hardware))
+        self.form.rebuild(list_hardware_settings(hardware, group))
 
-        note = QtWidgets.QLabel(
+        text = (
             "OK stops any waveform, switches the laser gate off and connects the board "
-            "again with these settings. The limits are enforced for every output: "
-            "Go to, waveforms and, later, protocols."
+            "again with these settings."
         )
+        if group == "galvos":
+            text += (
+                " The limits are enforced for every output: Go to, waveforms and, "
+                "later, protocols."
+            )
+        else:
+            text += (
+                " The gate line is a digital output of the NI board, for example "
+                "port1/line0. Leave it empty if the laser is not connected."
+            )
+        note = QtWidgets.QLabel(text)
         note.setWordWrap(True)
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok

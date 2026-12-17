@@ -3,7 +3,8 @@
 Left panel (always there): Live, Experiment and Stop buttons, experiment
 length, and the status at the bottom.
 Right of it: Image mode, Scan mode or Trace mode, each with its own right panel.
-Menu bar: app settings, hardware settings, camera choice and camera settings.
+Menu bar: app settings, galvo and board settings, opto laser settings, camera choice
+and camera settings.
 
 The window only shows what the engine reports and sends commands to it.
 """
@@ -57,7 +58,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image_view = ImageView(config.fiber_set_folder)
         self.trace_view = TraceView()
         self.scan_view = ScanView(self.board)
-        self.scan_view.hardware_settings_requested.connect(self.edit_hardware_settings)
         self.image_view.rois_changed.connect(self.on_rois_changed)
         # A color picked in trace mode goes to the image view, which owns the ROIs.
         self.trace_view.roi_color_picked.connect(self.image_view.set_roi_color)
@@ -228,8 +228,9 @@ class MainWindow(QtWidgets.QMainWindow):
             theme.icon("activity"), "Online analysis...", self.edit_online_analysis
         )
         self.settings_menu.addAction(
-            theme.icon("crosshair"), "Hardware...", self.edit_hardware_settings
+            theme.icon("crosshair"), "Galvos and board...", self.edit_galvo_settings
         )
+        self.settings_menu.addAction(theme.icon("zap"), "Opto laser...", self.edit_laser_settings)
 
         self.camera_menu = self.menuBar().addMenu("Camera")
         camera_group = QtGui.QActionGroup(self)  # only one can be checked
@@ -345,9 +346,15 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "App settings", str(error))
         self.update_status()
 
-    def edit_hardware_settings(self):
-        """Board, galvo and laser gate settings, kept in the configuration file."""
-        dialog = HardwareSettingsDialog(self.config.hardware, self)
+    def edit_galvo_settings(self):
+        self.edit_hardware_settings("galvos", "Galvos and board")
+
+    def edit_laser_settings(self):
+        self.edit_hardware_settings("laser", "Opto laser")
+
+    def edit_hardware_settings(self, group, title):
+        """One group of board settings, kept in the block "hardware" of the configuration file."""
+        dialog = HardwareSettingsDialog(self.config.hardware, group, title, self)
         if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return
         changed = dialog.changed_values()
@@ -357,12 +364,12 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             save_config(self.config)
         except OSError as error:
-            QtWidgets.QMessageBox.warning(self, "Hardware settings", str(error))
+            QtWidgets.QMessageBox.warning(self, title, str(error))
         try:
             # Closes the board (laser off, mirrors parked) and opens it with the new settings.
             self.board.configure(hardware_values(self.config.hardware))
         except Exception as error:
-            QtWidgets.QMessageBox.warning(self, "Hardware settings", str(error))
+            QtWidgets.QMessageBox.warning(self, title, str(error))
         self.update_board_status()
 
     def edit_online_analysis(self):

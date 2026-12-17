@@ -21,9 +21,6 @@ PREVIEW_RATE_FACTOR = 200
 
 
 class ScanView(QtWidgets.QWidget):
-    # Sent when the user wants to open the hardware settings.
-    hardware_settings_requested = QtCore.pyqtSignal()
-
     def __init__(self, board):
         """board: the engine's board (EngineProcess.board)."""
         super().__init__()
@@ -69,14 +66,10 @@ class ScanView(QtWidgets.QWidget):
         self.board_error_label = QtWidgets.QLabel()
         self.board_error_label.setWordWrap(True)
         theme.set_style_flag(self.board_error_label, "warning", True)
-        self.hardware_button = QtWidgets.QPushButton("Hardware settings...")
-        theme.set_button_icon(self.hardware_button, "settings")
-        self.hardware_button.clicked.connect(self.hardware_settings_requested)
         board_box = QtWidgets.QGroupBox("Board")
         board_layout = QtWidgets.QVBoxLayout(board_box)
         board_layout.addWidget(self.board_label)
         board_layout.addWidget(self.board_error_label)
-        board_layout.addWidget(self.hardware_button)
 
         # Mirrors: go to a position, park
         self.x_spin = self.volt_spin()
@@ -317,4 +310,4 @@ class ScanView(QtWidgets.QWidget):
                 "by closing the app and after any board error."
             )
         else:
-            self.laser_note.setText("No laser gate line is set in the hardware settings.")
+            self.laser_note.setText("No laser gate line is set (Settings > Opto laser).")
