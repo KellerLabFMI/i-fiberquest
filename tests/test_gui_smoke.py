@@ -113,8 +113,8 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         status = window.recorder.status()
         assert status["recording"], status
         assert window.state_label.text() == "RECORDING"
-        assert not window.camera_menu.isEnabled()
-        assert not window.settings_menu.isEnabled()
+        assert not window.camera_combo.isEnabled()
+        assert not window.settings_button.isEnabled()
         assert not image_view.circles[0].translatable
         stack_name = status["stack_name"]
 
@@ -125,7 +125,7 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert status["frames_saved"] == 40
         assert window.frames_saved_label.text() == "40 / 40"
         assert window.state_label.text() == "Stopped"
-        assert window.camera_menu.isEnabled()
+        assert window.camera_combo.isEnabled()
         assert image_view.circles[0].translatable
 
         save_folder = tmp_path / "data"

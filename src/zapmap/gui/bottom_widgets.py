@@ -13,7 +13,7 @@ passing new data on only while the panel is switched on. A panel that is off
 does no work at all.
 
 Each panel lists its own settings (list_settings). The "Online analysis"
-dialog in the Settings menu builds one page per panel from these lists, and
+settings window builds one tab per panel from these lists, and
 the values are kept in the configuration file under online_analysis.
 """
 

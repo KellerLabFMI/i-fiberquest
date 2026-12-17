@@ -4,28 +4,25 @@ Left panel (always there): Acquisition (Live and Experiment, which turn into
 Stop while they run, and the experiment length), Laser (gate and Park), and the
 status at the bottom.
 Right of it: Image mode, Scan mode or Trace mode, each with its own right panel.
-Menu bar: app settings, galvo and board settings, opto laser settings, camera choice
-and camera settings.
+There is no menu bar. The camera and the board are chosen in the Hardware group
+of the left panel; all other settings are behind its Settings button.
 
 The window only shows what the engine reports and sends commands to it.
 """
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtWidgets
 
 from zapmap.engine import fiber_sets
 from zapmap.engine.calibration import result_for_pii
 from zapmap.engine.camera import CAMERA_NAMES
 from zapmap.engine.config import save_config
-from zapmap.engine.daq import hardware_values
+from zapmap.engine.daq import BOARD_NAMES, hardware_values
 from zapmap.engine.engine_process import EngineProcess
 from zapmap.gui import theme
-from zapmap.gui.app_settings_dialog import AppSettingsDialog
-from zapmap.gui.camera_settings_dialog import CameraSettingsDialog
-from zapmap.gui.hardware_settings_dialog import HardwareSettingsDialog
 from zapmap.gui.image_view import ImageView
-from zapmap.gui.online_analysis_dialog import OnlineAnalysisDialog
 from zapmap.gui.path_label import PathLabel
 from zapmap.gui.scan_view import ScanView
+from zapmap.gui.settings_dialog import SettingsDialog
 from zapmap.gui.trace_view import TraceView
 
 POLL_INTERVAL_MS = 30
@@ -35,8 +32,9 @@ BOARD_POLL_EVERY = 4
 RESCUE_WINDOW_MODULE = "zapmap.gui.rescue_window"
 DEFAULT_EXPERIMENT_FRAMES = 15000
 
-# Names shown in the Camera menu. A camera not listed here is shown by its engine name.
+# Names shown in the Hardware group. One not listed here is shown by its engine name.
 CAMERA_LABELS = {"simulated": "Simulated", "prime95b": "Prime 95B"}
+BOARD_CHOICE_LABELS = {"simulated": "Simulated", "ni": "NI board"}
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -74,7 +72,6 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.addWidget(self.build_left_panel())
         layout.addWidget(self.build_mode_area(), stretch=1)
         self.setCentralWidget(central)
-        self.build_menus()
         self.resize(1500, 850)
         for widget in self.trace_view.bottom_widgets:
             saved = self.config.online_analysis.get(widget.settings_name, {})
@@ -152,20 +149,54 @@ class MainWindow(QtWidgets.QMainWindow):
         self.laser_note.setObjectName("dimLabel")
         self.laser_note.setWordWrap(True)
         # Hardware: is each device connected? Visible in every mode.
-        self.camera_status_label = QtWidgets.QLabel()
-        self.board_status_label = QtWidgets.QLabel()
-        self.obis_status_label = QtWidgets.QLabel()
+        # A dot per device (green: connected), and right of it the device to use.
+        self.camera_dot = QtWidgets.QLabel()
+        self.board_dot = QtWidgets.QLabel()
+        self.obis_dot = QtWidgets.QLabel()
+        self.camera_combo = QtWidgets.QComboBox()
+        for name in CAMERA_NAMES:
+            self.camera_combo.addItem(CAMERA_LABELS.get(name, name), name)
+        self.camera_combo.setCurrentIndex(self.camera_combo.findData(self.camera_name))
+        self.camera_combo.activated.connect(self.choose_camera)
+        self.board_combo = QtWidgets.QComboBox()
+        for name in BOARD_NAMES:
+            self.board_combo.addItem(BOARD_CHOICE_LABELS.get(name, name), name)
+        self.board_combo.setCurrentIndex(
+            self.board_combo.findData(hardware_values(self.config.hardware)["board"])
+        )
+        self.board_combo.activated.connect(self.choose_board)
+        self.obis_status_label = QtWidgets.QLabel("not linked to zapmap yet")
+        self.obis_status_label.setObjectName("dimLabel")
+        self.hardware_note = QtWidgets.QLabel()  # why a device is not connected
+        self.hardware_note.setWordWrap(True)
+        theme.set_style_flag(self.hardware_note, "warning", True)
+        self.settings_button = QtWidgets.QPushButton("Settings")
+        theme.set_button_icon(self.settings_button, "settings")
+        self.settings_button.setToolTip("Folders, camera, galvos and board, laser, fiber scan, online analysis")
+        self.settings_button.clicked.connect(self.edit_settings)
+
         hardware_box = QtWidgets.QGroupBox("Hardware")
-        hardware_form = QtWidgets.QFormLayout(hardware_box)
-        hardware_form.addRow("Camera", self.camera_status_label)
-        hardware_form.addRow("DAQ", self.board_status_label)
-        hardware_form.addRow("OBIS", self.obis_status_label)
+        hardware_grid = QtWidgets.QGridLayout(hardware_box)
+        for row, (label, dot, widget) in enumerate(
+            (
+                ("Camera", self.camera_dot, self.camera_combo),
+                ("DAQ", self.board_dot, self.board_combo),
+                ("OBIS", self.obis_dot, self.obis_status_label),
+            )
+        ):
+            hardware_grid.addWidget(QtWidgets.QLabel(label), row, 0)
+            hardware_grid.addWidget(dot, row, 1)
+            hardware_grid.addWidget(widget, row, 2)
+        hardware_grid.addWidget(self.hardware_note, 3, 0, 1, 3)
+        hardware_grid.addWidget(self.settings_button, 4, 0, 1, 3)
+        hardware_grid.setColumnStretch(2, 1)
         # zapmap does not talk to the laser itself yet; it only switches its gate.
         self.show_connection(
-            self.obis_status_label, None, "not linked to zapmap yet",
+            self.obis_dot, None,
             "zapmap does not control the OBIS over USB yet. Only the gate line is switched, "
             "through the DAQ board.",
         )
+        self.obis_status_label.setToolTip(self.obis_dot.toolTip())
 
         laser_box = QtWidgets.QGroupBox("Laser")
         laser_layout = QtWidgets.QGridLayout(laser_box)
@@ -198,7 +229,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.frames_dropped_label = QtWidgets.QLabel()
         self.frame_rate_label = QtWidgets.QLabel()
         self.disk_free_label = QtWidgets.QLabel()
-        # Display only: the save folder is changed in Settings > App settings.
+        # Display only: the save folder is changed in Settings > General.
         self.save_folder_label = PathLabel()
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
@@ -260,41 +291,11 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.addWidget(self.mode_stack)
         return area
 
-    def build_menus(self):
-        self.settings_menu = self.menuBar().addMenu("Settings")
-        self.settings_menu.addAction(
-            theme.icon("settings"), "App settings...", self.edit_app_settings
-        )
-        self.settings_menu.addAction(
-            theme.icon("activity"), "Online analysis...", self.edit_online_analysis
-        )
-        self.settings_menu.addAction(
-            theme.icon("crosshair"), "Galvos and board...", self.edit_galvo_settings
-        )
-        self.settings_menu.addAction(theme.icon("zap"), "Opto laser...", self.edit_laser_settings)
-        self.settings_menu.addAction(
-            theme.icon("crosshair"), "Fiber scan...", self.edit_scan_settings
-        )
-
-        self.camera_menu = self.menuBar().addMenu("Camera")
-        camera_group = QtGui.QActionGroup(self)  # only one can be checked
-        self.camera_actions = {}
-        for name in CAMERA_NAMES:
-            action = self.camera_menu.addAction(CAMERA_LABELS.get(name, name))
-            action.setCheckable(True)
-            action.setChecked(name == self.camera_name)
-            # name=name keeps the name of this turn of the loop.
-            action.triggered.connect(lambda checked, name=name: self.choose_camera(name))
-            camera_group.addAction(action)
-            self.camera_actions[name] = action
-        self.camera_menu.addSeparator()
-        self.camera_menu.addAction(
-            theme.icon("camera"), "Camera settings...", self.edit_camera_settings
-        )
-
     # ----- camera -----
 
-    def choose_camera(self, new_name):
+    def choose_camera(self, index):
+        """The Camera dropdown in the Hardware group. The choice is also used at the next start."""
+        new_name = self.camera_combo.itemData(index)
         if new_name == self.camera_name:
             return
 
@@ -304,7 +305,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as error:
             # For example the camera driver is not installed. Keep the old camera.
             QtWidgets.QMessageBox.warning(self, "Camera", str(error))
-            self.camera_actions[self.camera_name].setChecked(True)
+            self.camera_combo.setCurrentIndex(self.camera_combo.findData(self.camera_name))
             self.update_status()
             return
 
@@ -312,6 +313,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.engine = new_engine
         self.camera = new_engine.camera
         self.camera_name = new_name
+        self.config.default_camera = new_name
+        self.save_settings()
         self.recorder = new_engine.recorder
         self.board = new_engine.board
         self.fiber_scan = new_engine.fiber_scan
@@ -322,10 +325,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_duration_label()
         self.on_rois_changed()
         self.update_status()
-
-    def edit_camera_settings(self):
-        dialog = CameraSettingsDialog(self.camera, self.apply_camera_settings, self)
-        dialog.exec()
 
     def apply_camera_settings(self, changed_values):
         """Stop acquisition, change the settings, start live view again if it was on."""
@@ -373,64 +372,59 @@ class MainWindow(QtWidgets.QMainWindow):
             roi.radius = roi.radius * old_binning / new_binning
         self.image_view.set_rois(rois)
 
-    # ----- app settings -----
+    # ----- settings -----
 
-    def edit_app_settings(self):
-        dialog = AppSettingsDialog(self.config, self)
-        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
-            return
-        # Keep the same Config object, because the recorder holds it too.
-        self.config.save_folder = dialog.save_folder_edit.text()
-        self.config.stack_id_file = dialog.stack_id_file_edit.text()
-        self.config.fiber_set_folder = dialog.fiber_set_folder_edit.text()
-        self.image_view.set_fiber_set_folder(self.config.fiber_set_folder)
-        self.config.default_camera = dialog.camera_combo.currentText()
-        try:
-            save_config(self.config)
-        except OSError as error:
-            QtWidgets.QMessageBox.warning(self, "App settings", str(error))
-        self.update_status()
+    def edit_settings(self):
+        """The one settings window. Its changes come back through apply_settings."""
+        dialog = SettingsDialog(
+            self.config, self.camera, self.trace_view.bottom_widgets, self.apply_settings, self
+        )
+        dialog.exec()
 
-    def edit_galvo_settings(self):
-        self.edit_hardware_settings("galvos", "Galvos and board")
-
-    def edit_laser_settings(self):
-        self.edit_hardware_settings("laser", "Opto laser")
-
-    def edit_scan_settings(self):
-        self.edit_hardware_settings("scan", "Fiber scan")
-
-    def edit_hardware_settings(self, group, title):
-        """One group of board settings, kept in the block "hardware" of the configuration file."""
-        dialog = HardwareSettingsDialog(self.config.hardware, group, title, self)
-        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
-            return
-        changed = dialog.changed_values()
-        if not changed:
-            return
-        self.config.hardware.update(changed)
-        try:
-            save_config(self.config)
-        except OSError as error:
-            QtWidgets.QMessageBox.warning(self, title, str(error))
-        try:
-            # Closes the board (laser off, mirrors parked) and opens it with the new settings.
-            self.board.configure(hardware_values(self.config.hardware))
-        except Exception as error:
-            QtWidgets.QMessageBox.warning(self, title, str(error))
-        self.update_board_status()
-
-    def edit_online_analysis(self):
-        """Settings of the online analysis widgets, kept in the configuration file."""
-        widgets = self.trace_view.bottom_widgets
-        dialog = OnlineAnalysisDialog(widgets, self)
-        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
-            return
-        for widget in widgets:
-            values = dialog.changed_values().get(widget.settings_name)
+    def apply_settings(self, changes):
+        """Apply what was changed in the settings window (see SettingsDialog.changes)."""
+        if changes["general"]:
+            # Keep the same Config object, because the recorder holds it too.
+            for name, value in changes["general"].items():
+                setattr(self.config, name, value)
+            self.image_view.set_fiber_set_folder(self.config.fiber_set_folder)
+            self.save_settings()
+        if changes["camera"]:
+            self.apply_camera_settings(changes["camera"])
+        if changes["hardware"]:
+            self.config.hardware.update(changes["hardware"])
+            self.save_settings()
+            self.connect_board()
+        for widget in self.trace_view.bottom_widgets:
+            values = changes["online_analysis"].get(widget.settings_name)
             if values:
                 widget.apply_settings(values)
                 self.save_online_analysis(widget.settings_name, values)
+        self.update_board_status()
+        self.update_status()
+
+    def save_settings(self):
+        try:
+            save_config(self.config)
+        except OSError as error:
+            QtWidgets.QMessageBox.warning(self, "Settings", str(error))
+
+    def connect_board(self):
+        """Close the board (laser off, mirrors parked) and open it with the settings as they are now."""
+        try:
+            self.board.configure(hardware_values(self.config.hardware))
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "DAQ board", str(error))
+
+    def choose_board(self, index):
+        """The DAQ dropdown in the Hardware group: simulated board or NI board."""
+        name = self.board_combo.itemData(index)
+        if name == hardware_values(self.config.hardware)["board"]:
+            return
+        self.config.hardware["board"] = name
+        self.save_settings()
+        self.connect_board()
+        self.update_board_status()
 
     def save_online_analysis(self, settings_name, values):
         """Keep settings of one online analysis panel in the configuration file."""
@@ -608,33 +602,28 @@ class MainWindow(QtWidgets.QMainWindow):
             self.laser_note.setText("")
         self.laser_note.setVisible(self.laser_note.text() != "")
 
+        self.show_connection(self.board_dot, status["open"], status["board"])
         self.show_connection(
-            self.board_status_label, status["open"], status["board"],
-            status["error"] or "Settings > Galvos and board",
+            self.camera_dot, self.engine.is_alive(), CAMERA_LABELS.get(self.camera_name, self.camera_name)
         )
-        self.show_connection(
-            self.camera_status_label, self.engine.is_alive(),
-            CAMERA_LABELS.get(self.camera_name, self.camera_name),
-            "Chosen in the Camera menu",
-        )
+        note = "" if status["open"] else f"DAQ not connected: {status['error']}"
+        if self.hardware_note.text() != note:
+            self.hardware_note.setText(note)
+            self.hardware_note.setVisible(note != "")
 
-    def show_connection(self, label, connected, name, tooltip=""):
-        """One line of the Hardware group: a colored dot and the device.
-
-        connected: True (green dot), False (red dot, "not connected") or None
-        (grey dot: zapmap has no link to this device, so it cannot tell).
-        """
+    def show_connection(self, dot, connected, tooltip=""):
+        """One dot of the Hardware group: green (connected), red (not connected)
+        or grey (zapmap has no link to this device, so it cannot tell)."""
         colors = theme.ACTIVE_THEME
         if connected is None:
-            dot_color = colors.text_dim
+            color = colors.text_dim
         else:
-            dot_color = colors.live if connected else colors.warning
-        text = f'<span style="color: {dot_color};">●</span> {name}'
-        if connected is False:
-            text += ": not connected"
-        if label.text() != text:
-            label.setText(text)
-        label.setToolTip(tooltip)
+            color = colors.live if connected else colors.warning
+            tooltip = f"{tooltip}: {'connected' if connected else 'not connected'}"
+        text = f'<span style="color: {color};">●</span>'
+        if dot.text() != text:
+            dot.setText(text)
+        dot.setToolTip(tooltip)
 
     def update_status(self):
         status = self.recorder.status()
@@ -684,8 +673,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.live_button.setEnabled(not recording)
         self.experiment_button.setEnabled(recording or not running)
         self.frames_spin.setEnabled(not recording)
-        self.settings_menu.setEnabled(not recording)
-        self.camera_menu.setEnabled(not recording)
+        for widget in (self.settings_button, self.camera_combo, self.board_combo):
+            widget.setEnabled(not recording)
 
         if recording != self.is_recording:
             self.is_recording = recording
