@@ -325,6 +325,7 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 - Timing: no hardware link between mirrors and frames yet. After each move the scan lets 2 frames pass and uses the next one, so it takes about 3 frames per point (about 40 s at 50 Hz with 4 fibers). When the board triggers the camera this can become much faster.
 - The laser gate is opened for the scan and closed at its end, also after Stop or an error; the mirrors are parked. Without a gate line the user switches the laser on by hand. Other board commands are refused while a scan runs.
 - With 3 or more fibers found that are not on one line, the straight (affine) relation between galvo volts and sensor pixels is fitted from the fiber voltages and the ROI centres (in sensor pixels, so it does not depend on the camera region or binning). The fit error in pixels is shown. Not used yet; it is for aiming at any pixel later.
+- The scan view is split: the live image on the left, the map of the last scan on the right, always visible (empty before the first scan).
 - Shown: a map of the scan in galvo volts with one color per fiber and a cross at each fiber found, and a list of the fibers with their voltages and a "Go to" button each.
 - Saved: the `.pii` of every recording gets a section `[galvo_calibration]` with the time of the scan, the voltages of each fiber and the two fitted matrices.
 - Settings (Settings > Fiber scan): centre, half width, grid points, fine grid points, frames skipped after each move.
@@ -334,6 +335,8 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 
 - Group "Acquisition": Live (play icon) and Experiment (circle icon). The button of the mode that runs turns red and reads "Stop"; the other button is disabled meanwhile. Under them, on one line, the experiment length in frames and its duration.
 - Group "Laser": a toggle button for the laser gate and a Park button. The gate state is always visible here.
+- Group "Hardware": one line each for the camera, the DAQ board and the OBIS laser, with a green dot (connected) or a red dot (not connected; the reason is in the tooltip). Visible in every mode. The camera counts as connected while the acquisition process that holds it is alive. zapmap has no link to the OBIS yet (only its gate line through the board), so that line shows a grey dot until laser control over USB is built.
+- Scan mode shows a dashed crosshair at the middle of the live image. The camera region is always cut from the middle of the sensor, so this is the middle of the sensor for any region size. The "Fibers" page has a wide Park button under the fiber list.
 - Stopping Live or an experiment, and the end of an experiment, also switch the laser gate off and park the mirrors.
 
 ## 9. Safety and reliability

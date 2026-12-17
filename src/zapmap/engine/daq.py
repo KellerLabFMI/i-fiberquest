@@ -251,6 +251,9 @@ class Board:
     # --- state ---------------------------------------------------------------
 
     def label(self):
+        """Short name of the board, for example "Simulated board" or "NI Dev1"."""
+        if self.hardware["board"] == "ni":
+            return f"NI {self.hardware['device']}"
         return BOARD_LABELS.get(self.hardware["board"], self.hardware["board"])
 
     def position(self):

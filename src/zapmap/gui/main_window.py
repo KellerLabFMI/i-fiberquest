@@ -150,6 +150,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self.laser_note = QtWidgets.QLabel()
         self.laser_note.setObjectName("dimLabel")
         self.laser_note.setWordWrap(True)
+        # Hardware: is each device connected? Visible in every mode.
+        self.camera_status_label = QtWidgets.QLabel()
+        self.board_status_label = QtWidgets.QLabel()
+        self.obis_status_label = QtWidgets.QLabel()
+        hardware_box = QtWidgets.QGroupBox("Hardware")
+        hardware_form = QtWidgets.QFormLayout(hardware_box)
+        hardware_form.addRow("Camera", self.camera_status_label)
+        hardware_form.addRow("DAQ", self.board_status_label)
+        hardware_form.addRow("OBIS", self.obis_status_label)
+        # zapmap does not talk to the laser itself yet; it only switches its gate.
+        self.show_connection(
+            self.obis_status_label, None, "not linked to zapmap yet",
+            "zapmap does not control the OBIS over USB yet. Only the gate line is switched, "
+            "through the DAQ board.",
+        )
+
         laser_box = QtWidgets.QGroupBox("Laser")
         laser_layout = QtWidgets.QGridLayout(laser_box)
         laser_layout.addWidget(self.laser_button, 0, 0)
@@ -201,6 +217,7 @@ class MainWindow(QtWidgets.QMainWindow):
         panel, layout = theme.make_side_panel()
         layout.addWidget(acquisition_box)
         layout.addWidget(laser_box)
+        layout.addWidget(hardware_box)
         layout.addStretch()
         layout.addWidget(status_box)
         return panel
@@ -589,6 +606,34 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.laser_note.setText("")
         self.laser_note.setVisible(self.laser_note.text() != "")
+
+        self.show_connection(
+            self.board_status_label, status["open"], status["board"],
+            status["error"] or "Settings > Galvos and board",
+        )
+        self.show_connection(
+            self.camera_status_label, self.engine.is_alive(),
+            CAMERA_LABELS.get(self.camera_name, self.camera_name),
+            "Chosen in the Camera menu",
+        )
+
+    def show_connection(self, label, connected, name, tooltip=""):
+        """One line of the Hardware group: a colored dot and the device.
+
+        connected: True (green dot), False (red dot, "not connected") or None
+        (grey dot: zapmap has no link to this device, so it cannot tell).
+        """
+        colors = theme.ACTIVE_THEME
+        if connected is None:
+            dot_color = colors.text_dim
+        else:
+            dot_color = colors.live if connected else colors.warning
+        text = f'<span style="color: {dot_color};">●</span> {name}'
+        if connected is False:
+            text += ": not connected"
+        if label.text() != text:
+            label.setText(text)
+        label.setToolTip(tooltip)
 
     def update_status(self):
         status = self.recorder.status()

@@ -43,8 +43,16 @@ class ScanView(QtWidgets.QWidget):
         self.image_item = pg.ImageItem(axisOrder="row-major")
         self.image_item.setPos(-0.5, -0.5)
         self.image_plot.addItem(self.image_item)
+        # Crosshair at the middle of the image. The camera region is always cut
+        # from the middle of the sensor, so this is also the middle of the sensor.
+        cross_pen = pg.mkPen(theme.ACTIVE_THEME.warning, width=1, style=QtCore.Qt.PenStyle.DashLine)
+        self.cross_vertical = pg.InfiniteLine(angle=90, pen=cross_pen, movable=False)
+        self.cross_horizontal = pg.InfiniteLine(angle=0, pen=cross_pen, movable=False)
+        self.image_plot.addItem(self.cross_vertical)
+        self.image_plot.addItem(self.cross_horizontal)
+        self.cross_shape = None  # frame size the crosshair was placed for
 
-        # Map of the fiber scan: galvo volts on both axes, one color per fiber.
+        # Map of the last fiber scan, right of the image: galvo volts on both axes, one color per fiber.
         self.map_plot = self.graphics.addPlot()
         self.map_plot.setAspectLocked(True)
         self.map_plot.setLabel("bottom", "Galvo X (V)")
@@ -55,7 +63,10 @@ class ScanView(QtWidgets.QWidget):
         self.map_markers = pg.ScatterPlotItem(symbol="+", size=14, pen=pg.mkPen("w", width=2))
         self.map_plot.addItem(self.map_markers)
         self.map_labels = []
-        self.map_plot.hide()
+        # Always there, empty until the first scan: image left, map right, same width.
+        self.map_plot.setRange(xRange=(-1, 1), yRange=(-1, 1))
+        self.graphics.ci.layout.setColumnStretchFactor(0, 1)
+        self.graphics.ci.layout.setColumnStretchFactor(1, 1)
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -81,17 +92,6 @@ class ScanView(QtWidgets.QWidget):
 
     def build_right_panel(self):
         colors = theme.ACTIVE_THEME
-
-        # Board
-        self.board_label = QtWidgets.QLabel()
-        self.board_label.setWordWrap(True)
-        self.board_error_label = QtWidgets.QLabel()
-        self.board_error_label.setWordWrap(True)
-        theme.set_style_flag(self.board_error_label, "warning", True)
-        board_box = QtWidgets.QGroupBox("Board")
-        board_layout = QtWidgets.QVBoxLayout(board_box)
-        board_layout.addWidget(self.board_label)
-        board_layout.addWidget(self.board_error_label)
 
         # Mirrors: go to a position, park
         self.x_spin = self.volt_spin()
@@ -193,7 +193,6 @@ class ScanView(QtWidgets.QWidget):
         self.tabs.addTab(manual_page, "Manual")
 
         panel, layout = theme.make_side_panel()
-        layout.addWidget(board_box)
         layout.addWidget(self.tabs, stretch=1)
         return panel
 
@@ -215,6 +214,10 @@ class ScanView(QtWidgets.QWidget):
             "Find fibers."
         )
         self.scan_message.setWordWrap(True)
+        self.fibers_park_button = QtWidgets.QPushButton("Park")
+        self.fibers_park_button.setMinimumHeight(36)
+        self.fibers_park_button.setToolTip("Send the mirrors to the park position")
+        self.fibers_park_button.clicked.connect(self.park)
         self.fiber_rows = QtWidgets.QWidget()
         self.fiber_rows_layout = QtWidgets.QGridLayout(self.fiber_rows)
         self.fiber_rows_layout.setContentsMargins(0, 0, 0, 0)
@@ -225,6 +228,7 @@ class ScanView(QtWidgets.QWidget):
         layout.addWidget(self.scan_progress)
         layout.addWidget(self.scan_message)
         layout.addWidget(self.fiber_rows)
+        layout.addWidget(self.fibers_park_button)
         layout.addStretch()
         return page
 
@@ -287,7 +291,7 @@ class ScanView(QtWidgets.QWidget):
         self.scan_progress.setMaximum(max(status["total"], 1))
         self.scan_progress.setValue(status["done"])
         self.scan_progress.setFormat(f"{status['phase']}  %v / %m" if status["phase"] else "")
-        for widget in (self.go_button, self.park_button, self.start_button):
+        for widget in (self.go_button, self.park_button, self.start_button, self.fibers_park_button):
             widget.setEnabled(widget.isEnabled() and not running)
 
         result = status["result"]
@@ -354,7 +358,7 @@ class ScanView(QtWidgets.QWidget):
             label.setPos(fiber["x_v"], fiber["y_v"])
             self.map_plot.addItem(label)
             self.map_labels.append(label)
-        self.map_plot.show()
+        self.map_plot.autoRange()
 
     def show_fiber_rows(self, result):
         """One row per fiber: number, name, the voltages found and a "Go to" button."""
@@ -384,6 +388,11 @@ class ScanView(QtWidgets.QWidget):
     def show_frame(self, frame, levels):
         """Show a camera frame with the black and white levels of image mode."""
         self.image_item.setImage(frame, autoLevels=False, levels=levels)
+        if frame.shape != self.cross_shape:
+            self.cross_shape = frame.shape
+            # Pixel centres are on whole numbers, so the middle of n pixels is (n - 1) / 2.
+            self.cross_vertical.setPos((frame.shape[1] - 1) / 2)
+            self.cross_horizontal.setPos((frame.shape[0] - 1) / 2)
 
     def update_preview(self):
         """Draw the waveform as it is set now, and say if it breaks a limit."""
@@ -420,7 +429,7 @@ class ScanView(QtWidgets.QWidget):
         try:
             self.show_status(self.board.status())
         except Exception as error:
-            self.board_error_label.setText(str(error))
+            self.position_label.setText(str(error))
 
     def show_status(self, status):
         first_time = self.last_status is None
@@ -432,11 +441,6 @@ class ScanView(QtWidgets.QWidget):
         self.last_status = status
         is_open = status["open"]
         scanning = status["scanning"]
-
-        state = "connected" if is_open else "NOT connected"
-        self.board_label.setText(f"{status['board']}: {state}")
-        self.board_error_label.setText(status["error"])
-        self.board_error_label.setVisible(status["error"] != "")
 
         if scanning:
             self.position_label.setText(f"Scanning: {status['waveform']}")
@@ -460,6 +464,6 @@ class ScanView(QtWidgets.QWidget):
             self.y_amplitude_spin.setMaximum(y_limit)
             self.update_preview()
 
-        for widget in (self.go_button, self.park_button, self.start_button):
+        for widget in (self.go_button, self.park_button, self.start_button, self.fibers_park_button):
             widget.setEnabled(is_open)
         self.stop_button.setEnabled(is_open and scanning)
