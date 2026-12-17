@@ -144,6 +144,7 @@ class MainWindow(QtWidgets.QMainWindow):
         theme.set_button_icon(self.laser_button, "zap")
         self.laser_button.clicked.connect(self.toggle_laser)
         self.park_button = QtWidgets.QPushButton("Park")
+        theme.set_button_icon(self.park_button, "circle-parking")
         self.park_button.setMinimumHeight(40)
         self.park_button.setToolTip("Stop any scan and send the mirrors to the park position")
         self.park_button.clicked.connect(self.park_mirrors)

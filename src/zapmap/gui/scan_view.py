@@ -3,9 +3,8 @@
 Left: the live camera image and, after a fiber scan, the map of the scan.
 Right panel, page "Fibers": the fiber scan ("Find fibers"), its result and a
 "Go to" button per fiber.
-Right panel, page "Manual": "Go to" and Park, waveforms with Start and Stop, a
-small plot of the mirror voltages. The laser gate switch is in the left panel
-of the main window.
+Right panel, page "Manual": where the mirrors are now, "Move to" and Park.
+The laser gate switch is in the left panel of the main window.
 
 This view only sends commands to the board in the engine and shows what the
 board reports. The voltage limits and the laser safety are in the engine
@@ -16,11 +15,7 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from zapmap.engine.waveforms import WAVEFORM_KINDS, make_waveform
 from zapmap.gui import theme
-
-# Points used to draw the waveform in the small plot (not what is sent to the board).
-PREVIEW_RATE_FACTOR = 200
 
 
 class ScanView(QtWidgets.QWidget):
@@ -63,6 +58,11 @@ class ScanView(QtWidgets.QWidget):
         self.map_markers = pg.ScatterPlotItem(symbol="+", size=14, pen=pg.mkPen("w", width=2))
         self.map_plot.addItem(self.map_markers)
         self.map_labels = []
+        # Where the mirrors point now: a ring on the map.
+        self.position_marker = pg.ScatterPlotItem(
+            symbol="o", size=12, brush=None, pen=pg.mkPen(theme.ACTIVE_THEME.accent, width=2)
+        )
+        self.map_plot.addItem(self.position_marker)
         # Always there, empty until the first scan: image left, map right, same width.
         self.map_plot.setRange(xRange=(-1, 1), yRange=(-1, 1))
         self.graphics.ci.layout.setColumnStretchFactor(0, 1)
@@ -72,7 +72,6 @@ class ScanView(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.graphics)
         layout.addWidget(self.build_right_panel())
-        self.update_preview()
 
     def set_engine(self, board, fiber_scan):
         """Use the board and fiber scan of a new engine (after the camera was changed)."""
@@ -91,110 +90,59 @@ class ScanView(QtWidgets.QWidget):
         return spin
 
     def build_right_panel(self):
-        colors = theme.ACTIVE_THEME
-
-        # Mirrors: go to a position, park
-        self.x_spin = self.volt_spin()
-        self.y_spin = self.volt_spin()
-        self.go_button = QtWidgets.QPushButton("Go to")
-        self.park_button = QtWidgets.QPushButton("Park")
-        self.go_button.clicked.connect(self.go_to)
-        self.park_button.clicked.connect(self.park)
-        self.position_label = QtWidgets.QLabel()
-        mirror_box = QtWidgets.QGroupBox("Mirrors")
-        mirror_layout = QtWidgets.QGridLayout(mirror_box)
-        mirror_layout.addWidget(QtWidgets.QLabel("X"), 0, 0)
-        mirror_layout.addWidget(self.x_spin, 0, 1)
-        mirror_layout.addWidget(QtWidgets.QLabel("Y"), 0, 2)
-        mirror_layout.addWidget(self.y_spin, 0, 3)
-        mirror_layout.addWidget(self.go_button, 1, 0, 1, 2)
-        mirror_layout.addWidget(self.park_button, 1, 2, 1, 2)
-        mirror_layout.addWidget(self.position_label, 2, 0, 1, 4)
-
-        # Waveform
-        self.kind_combo = QtWidgets.QComboBox()
-        for kind, label in WAVEFORM_KINDS.items():
-            self.kind_combo.addItem(label, kind)
-        self.frequency_spin = QtWidgets.QDoubleSpinBox()
-        self.frequency_spin.setRange(0.1, 5000.0)
-        self.frequency_spin.setDecimals(1)
-        self.frequency_spin.setSuffix(" Hz")
-        self.frequency_spin.setValue(10.0)
-        self.x_amplitude_spin = self.volt_spin(0.5)
-        self.y_amplitude_spin = self.volt_spin(0.5)
-        self.x_amplitude_spin.setMinimum(0.0)
-        self.y_amplitude_spin.setMinimum(0.0)
-        self.x_offset_spin = self.volt_spin()
-        self.y_offset_spin = self.volt_spin()
-        self.lines_spin = QtWidgets.QSpinBox()
-        self.lines_spin.setRange(2, 500)
-        self.lines_spin.setValue(10)
-        self.lines_label = QtWidgets.QLabel("Lines")
-        self.start_button = QtWidgets.QPushButton("Start scan")
-        self.stop_button = QtWidgets.QPushButton("Stop scan")
-        theme.set_button_icon(self.stop_button, "square")
-        self.start_button.clicked.connect(self.start_scan)
-        self.stop_button.clicked.connect(self.stop_scan)
-        self.waveform_message = QtWidgets.QLabel()
-        self.waveform_message.setWordWrap(True)
-        theme.set_style_flag(self.waveform_message, "warning", True)
-        for widget in (
-            self.frequency_spin, self.x_amplitude_spin, self.y_amplitude_spin,
-            self.x_offset_spin, self.y_offset_spin, self.lines_spin,
-        ):
-            widget.valueChanged.connect(self.update_preview)
-        self.kind_combo.currentIndexChanged.connect(self.update_preview)
-
-        waveform_box = QtWidgets.QGroupBox("Waveform")
-        waveform_layout = QtWidgets.QGridLayout(waveform_box)
-        waveform_layout.addWidget(self.kind_combo, 0, 0, 1, 4)
-        waveform_layout.addWidget(QtWidgets.QLabel("Frequency"), 1, 0, 1, 2)
-        waveform_layout.addWidget(self.frequency_spin, 1, 2, 1, 2)
-        waveform_layout.addWidget(QtWidgets.QLabel("Amplitude (±)"), 2, 0, 1, 4)
-        waveform_layout.addWidget(QtWidgets.QLabel("X"), 3, 0)
-        waveform_layout.addWidget(self.x_amplitude_spin, 3, 1)
-        waveform_layout.addWidget(QtWidgets.QLabel("Y"), 3, 2)
-        waveform_layout.addWidget(self.y_amplitude_spin, 3, 3)
-        waveform_layout.addWidget(QtWidgets.QLabel("Offset (centre)"), 4, 0, 1, 4)
-        waveform_layout.addWidget(QtWidgets.QLabel("X"), 5, 0)
-        waveform_layout.addWidget(self.x_offset_spin, 5, 1)
-        waveform_layout.addWidget(QtWidgets.QLabel("Y"), 5, 2)
-        waveform_layout.addWidget(self.y_offset_spin, 5, 3)
-        waveform_layout.addWidget(self.lines_label, 6, 0, 1, 2)
-        waveform_layout.addWidget(self.lines_spin, 6, 2, 1, 2)
-        waveform_layout.addWidget(self.start_button, 7, 0, 1, 2)
-        waveform_layout.addWidget(self.stop_button, 7, 2, 1, 2)
-        waveform_layout.addWidget(self.waveform_message, 8, 0, 1, 4)
-
-        # Small plot of the mirror voltages: limits, waveform, where the mirrors are now
-        self.volt_plot = pg.PlotWidget()
-        self.volt_plot.setFixedHeight(190)
-        self.volt_plot.setAspectLocked(True)
-        self.volt_plot.setMouseEnabled(x=False, y=False)
-        self.volt_plot.hideButtons()
-        self.volt_plot.setMenuEnabled(False)
-        self.volt_plot.setLabel("bottom", "X (V)")
-        self.volt_plot.setLabel("left", "Y (V)")
-        self.limit_curve = self.volt_plot.plot(pen=pg.mkPen(colors.warning, style=QtCore.Qt.PenStyle.DashLine))
-        self.path_curve = self.volt_plot.plot(pen=pg.mkPen(colors.text_dim))
-        self.position_dot = self.volt_plot.plot(
-            pen=None, symbol="o", symbolSize=9, symbolBrush=colors.accent, symbolPen=None
-        )
-
-        manual_page = QtWidgets.QWidget()
-        manual_layout = QtWidgets.QVBoxLayout(manual_page)
-        manual_layout.addWidget(mirror_box)
-        manual_layout.addWidget(waveform_box)
-        manual_layout.addWidget(self.volt_plot)
-        manual_layout.addStretch()
-
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self.build_fibers_page(), "Fibers")
-        self.tabs.addTab(manual_page, "Manual")
-
+        self.tabs.addTab(self.build_manual_page(), "Manual")
         panel, layout = theme.make_side_panel()
         layout.addWidget(self.tabs, stretch=1)
         return panel
+
+    def build_manual_page(self):
+        """Move the mirrors by hand: where they are now, where to move them, Park."""
+        # Where the mirrors are now. Not editable.
+        self.x_now = QtWidgets.QLineEdit()
+        self.y_now = QtWidgets.QLineEdit()
+        for field in (self.x_now, self.y_now):
+            field.setReadOnly(True)
+            field.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            field.setObjectName("readOnlyField")
+        # Where to move them.
+        self.x_spin = self.volt_spin()
+        self.y_spin = self.volt_spin()
+        self.go_button = QtWidgets.QPushButton("Move to")
+        theme.set_button_icon(self.go_button, "move")
+        self.go_button.setToolTip("Move the mirrors to the X and Y voltages above")
+        self.park_button = QtWidgets.QPushButton("Park")
+        theme.set_button_icon(self.park_button, "circle-parking")
+        self.park_button.setMinimumHeight(36)
+        self.park_button.setToolTip("Send the mirrors to the park position")
+        self.go_button.clicked.connect(self.go_to)
+        self.park_button.clicked.connect(self.park)
+        self.manual_message = QtWidgets.QLabel()
+        self.manual_message.setWordWrap(True)
+        theme.set_style_flag(self.manual_message, "warning", True)
+
+        grid = QtWidgets.QGridLayout()
+        grid.addWidget(QtWidgets.QLabel("X"), 0, 1, QtCore.Qt.AlignmentFlag.AlignHCenter)
+        grid.addWidget(QtWidgets.QLabel("Y"), 0, 2, QtCore.Qt.AlignmentFlag.AlignHCenter)
+        grid.addWidget(QtWidgets.QLabel("Now"), 1, 0)
+        grid.addWidget(self.x_now, 1, 1)
+        grid.addWidget(self.y_now, 1, 2)
+        grid.addWidget(QtWidgets.QLabel("Target"), 2, 0)
+        grid.addWidget(self.x_spin, 2, 1)
+        grid.addWidget(self.y_spin, 2, 2)
+        grid.addWidget(self.go_button, 3, 1, 1, 2)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
+
+        page = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(page)
+        layout.addLayout(grid)
+        layout.addWidget(self.manual_message)
+        layout.addSpacing(12)
+        layout.addWidget(self.park_button)
+        layout.addStretch()
+        return page
 
     def build_fibers_page(self):
         """The fiber scan: one button, its progress, and the fibers it found."""
@@ -215,6 +163,7 @@ class ScanView(QtWidgets.QWidget):
         )
         self.scan_message.setWordWrap(True)
         self.fibers_park_button = QtWidgets.QPushButton("Park")
+        theme.set_button_icon(self.fibers_park_button, "circle-parking")
         self.fibers_park_button.setMinimumHeight(36)
         self.fibers_park_button.setToolTip("Send the mirrors to the park position")
         self.fibers_park_button.clicked.connect(self.park)
@@ -248,22 +197,6 @@ class ScanView(QtWidgets.QWidget):
     def park(self):
         self.run(self.board.park)
 
-    def waveform_parameters(self):
-        return {
-            "frequency_hz": self.frequency_spin.value(),
-            "x_amplitude_v": self.x_amplitude_spin.value(),
-            "y_amplitude_v": self.y_amplitude_spin.value(),
-            "x_offset_v": self.x_offset_spin.value(),
-            "y_offset_v": self.y_offset_spin.value(),
-            "lines": self.lines_spin.value(),
-        }
-
-    def start_scan(self):
-        self.run(self.board.start_waveform, self.kind_combo.currentData(), **self.waveform_parameters())
-
-    def stop_scan(self):
-        self.run(self.board.stop_waveform)
-
     # ----- fiber scan -----
 
     def toggle_fiber_scan(self):
@@ -291,7 +224,7 @@ class ScanView(QtWidgets.QWidget):
         self.scan_progress.setMaximum(max(status["total"], 1))
         self.scan_progress.setValue(status["done"])
         self.scan_progress.setFormat(f"{status['phase']}  %v / %m" if status["phase"] else "")
-        for widget in (self.go_button, self.park_button, self.start_button, self.fibers_park_button):
+        for widget in (self.go_button, self.park_button, self.fibers_park_button):
             widget.setEnabled(widget.isEnabled() and not running)
 
         result = status["result"]
@@ -394,76 +327,28 @@ class ScanView(QtWidgets.QWidget):
             self.cross_vertical.setPos((frame.shape[1] - 1) / 2)
             self.cross_horizontal.setPos((frame.shape[0] - 1) / 2)
 
-    def update_preview(self):
-        """Draw the waveform as it is set now, and say if it breaks a limit."""
-        is_raster = self.kind_combo.currentData() == "raster"
-        self.lines_label.setVisible(is_raster)
-        self.lines_spin.setVisible(is_raster)
-        parameters = self.waveform_parameters()
-        message = ""
-        try:
-            x, y = make_waveform(
-                self.kind_combo.currentData(),
-                rate_hz=parameters["frequency_hz"] * PREVIEW_RATE_FACTOR,
-                **parameters,
-            )
-            self.path_curve.setData(x, y)
-        except ValueError as error:
-            self.path_curve.setData([], [])
-            message = str(error)
-            x = y = np.zeros(1)
-        if self.last_status is not None:
-            status = self.last_status
-            if np.max(np.abs(x)) > status["x_limit_v"] or np.max(np.abs(y)) > status["y_limit_v"]:
-                message = "This waveform goes outside the galvo limits and will be refused."
-            elif parameters["frequency_hz"] > status["max_frequency_hz"]:
-                message = (
-                    f"Faster than the fastest waveform allowed ({status['max_frequency_hz']:g} Hz) "
-                    "and will be refused."
-                )
-        self.waveform_message.setText(message)
-        self.waveform_message.setVisible(message != "")
-
     def refresh(self):
         """Ask the board for its state and show it."""
         try:
             self.show_status(self.board.status())
         except Exception as error:
-            self.position_label.setText(str(error))
+            self.manual_message.setText(str(error))
+            self.manual_message.show()
 
     def show_status(self, status):
-        first_time = self.last_status is None
-        limits_changed = first_time or (
+        """Show what the board reports: where the mirrors are, and what can be pressed."""
+        limits_changed = self.last_status is None or (
             status["x_limit_v"] != self.last_status["x_limit_v"]
             or status["y_limit_v"] != self.last_status["y_limit_v"]
-            or status["max_frequency_hz"] != self.last_status["max_frequency_hz"]
         )
         self.last_status = status
-        is_open = status["open"]
-        scanning = status["scanning"]
-
-        if scanning:
-            self.position_label.setText(f"Scanning: {status['waveform']}")
-        else:
-            self.position_label.setText(f"Now at X {status['x_v']:.3f} V, Y {status['y_v']:.3f} V")
-        self.position_dot.setData([status["x_v"]], [status["y_v"]])
-
+        self.x_now.setText(f"{status['x_v']:.3f} V")
+        self.y_now.setText(f"{status['y_v']:.3f} V")
+        self.position_marker.setData([status["x_v"]], [status["y_v"]])
+        self.manual_message.setText(status["error"])
+        self.manual_message.setVisible(status["error"] != "")
         if limits_changed:
-            x_limit, y_limit = status["x_limit_v"], status["y_limit_v"]
-            self.limit_curve.setData(
-                [-x_limit, x_limit, x_limit, -x_limit, -x_limit],
-                [-y_limit, -y_limit, y_limit, y_limit, -y_limit],
-            )
-            self.volt_plot.setRange(xRange=(-x_limit, x_limit), yRange=(-y_limit, y_limit), padding=0.08)
-            for spin, limit in (
-                (self.x_spin, x_limit), (self.y_spin, y_limit),
-                (self.x_offset_spin, x_limit), (self.y_offset_spin, y_limit),
-            ):
-                spin.setRange(-limit, limit)
-            self.x_amplitude_spin.setMaximum(x_limit)
-            self.y_amplitude_spin.setMaximum(y_limit)
-            self.update_preview()
-
-        for widget in (self.go_button, self.park_button, self.start_button, self.fibers_park_button):
-            widget.setEnabled(is_open)
-        self.stop_button.setEnabled(is_open and scanning)
+            self.x_spin.setRange(-status["x_limit_v"], status["x_limit_v"])
+            self.y_spin.setRange(-status["y_limit_v"], status["y_limit_v"])
+        for widget in (self.go_button, self.park_button, self.fibers_park_button):
+            widget.setEnabled(status["open"])
