@@ -127,6 +127,24 @@ Still open: section 11, points 18 and 19.
 - Before a recording starts, the software calculates exposure + readout + pulse width from the camera's reported readout time. It refuses to start if they do not fit in the frame period.
 - The board that sends the camera triggers also records the aux channels, so the movie and the aux file share one clock.
 
+### 4.1 Experiment recipe (Decided, 18 December 2026; not built)
+
+Every experiment is recorded the same way, so recordings stay comparable. There is one recipe and nothing to choose.
+
+| Part of the 20 ms frame | Time |
+|---|---|
+| Exposure | 11 ms |
+| Readout, 160 rows x 20.56 us | 3.3 ms |
+| Laser pulse | 5 ms |
+| Spare | 0.7 ms |
+
+- Frame rate 50 Hz, region 160 rows x 400 columns in the middle of the sensor, exposure 11 ms (the longest that fits is 11.2 ms with a 0.5 ms margin), laser pulse 5 ms.
+- In an experiment the NI board triggers every frame and places the laser pulse at a fixed delay after the trigger (exposure + readout + margin).
+- The recipe is a named block in the configuration file, shown on the Settings tab "Experiment acquisition" with a bar of one frame period drawn to scale. It is meant to be set once on the rig. A second named recipe can be added later without other changes.
+- The left panel shows the recipe as one read-only line under the protocol dropdown, for example "50 Hz, 11 ms, 160 x 400". The values are written to the `.pii`.
+- The check that exposure + readout + pulse + margin fit in the frame period stays as a guard at every start.
+- Live uses the same region and exposure, but the camera times itself and the board does not trigger it. So the image in Live looks like what will be recorded.
+
 ## 5. Software architecture
 
 ### 5.1 Two layers
@@ -233,31 +251,74 @@ Text file in the same style as `.wii` (`[section]` line, then `name = value` lin
 
 ## 7. Stimulation protocols
 
-- Stored as text files outside the program (YAML proposed), so they can be shared and kept under source control.
-- The GUI can import, edit and save them.
+Design agreed with Leonardo on 18 December 2026. Not built yet.
+
+- A protocol holds only the stimulation. How the camera records is fixed by the experiment recipe (section 4.1), so any protocol fits any recording.
+- One YAML file per protocol in the protocol folder (chosen in Settings > General). The files can be shared and kept under source control.
+- The GUI manages them like fiber sets: a dropdown, new, duplicate, save, delete, and a note "Changed, not saved".
 
 ### 7.1 Content of a protocol
 
-- Baseline time before the first trial and after the last one
-- List of conditions. A condition is: stimulation site, power (in mW at the fiber tip), pulse width, number of pulses, pulse rate
-- Number of repeats (blocks)
-- Time between trials (fixed value or a range)
-- Randomization settings
+- Baseline time before the first trial and after the last one, in ms.
+- Number of blocks.
+- A trial is: pre time, stimulation, post time. All times are typed in ms. Pre and post are the same for every trial of the protocol. Trials are expected to be about 2 to 10 s long.
+- The post time is random with a flat distribution between a minimum and a maximum. All post times are drawn before the start, so the exact length of the experiment is known and shown before it begins.
+- List of conditions. A condition is: target fiber, laser power (the OBIS set power in mW), stimulation duration in ms.
+- Option "never the same fiber twice in a row" (off by default).
+- No control trials. A fiber that is not in the mouse can be stimulated instead.
 
-A protocol with no conditions is a baseline-only recording. It runs from the same main screen.
+The stimulation is a train of 5 ms pulses, one in the dark gap of every frame, for the given duration. The duration is rounded to a whole number of frames. The board snaps the start of the train to the next dark gap (at most one frame later) and the real times are saved. The pulse width and the pulse rate are not protocol settings.
 
-### 7.2 Trial order
+Power is the OBIS set power, not the power at the fiber tip. A power table per fiber may come later; it would need regular calibration. The power is changed over USB during the pre time.
+
+Example:
+
+```yaml
+name: four fibers two powers
+baseline_before_ms: 30000
+baseline_after_ms: 30000
+blocks: 10
+pre_ms: 2000
+post_ms: {min: 3000, max: 6000}
+never_same_fiber_twice: false
+conditions:
+  - {fiber: 1, name: V1 left,  power_mw: 1, stim_ms: 1000}
+  - {fiber: 1, name: V1 left,  power_mw: 5, stim_ms: 1000}
+  - {fiber: 2, name: V1 right, power_mw: 1, stim_ms: 1000}
+```
+
+### 7.2 Target fiber: number and name
+
+- A condition saves both the number and the name of the fiber in the fiber set. The number is the reference, because it does not change within a set. The name is a check.
+- If the name of that fiber differs when the protocol is loaded, the row is shown in amber and Experiment asks the user to confirm or fix it.
+- A fiber number that does not exist in the fiber set in use is an error.
+
+### 7.3 Trial order
 
 - Block randomization: every block contains each condition once, in shuffled order. A new block starts only when the previous one is complete.
-- Optional rule: never the same site twice in a row, also across two blocks.
-- The order used and the random seed are saved with the recording.
+- The order used, the post times and the random seed are saved with the recording, together with a copy of the protocol.
 
-### 7.3 Checks before running
+### 7.4 Checks before running
 
-- Pulses fit in the dark gap.
-- Requested power is inside the calibrated range and below the safety limit.
-- All sites named in the protocol exist in the current calibration.
-- **Proposed:** a plot of the planned timeline (frames, pulses, galvo moves).
+- Every fiber in the protocol exists in the fiber set and was found by the last fiber scan, and that scan is not out of date (section 8.12).
+- Requested power is below the safety limit.
+- The experiment recipe fits in the frame period (section 4.1).
+- The protocol has no unsaved changes.
+- Experiment refuses to start if a check fails and says why.
+
+### 7.5 Protocol view
+
+- A fourth mode, "Protocol", between Scan and Traces.
+- Top row: protocol dropdown and the new, duplicate, save and delete buttons.
+- General block: baselines, blocks, pre, post minimum and maximum, the "never the same fiber twice" option.
+- Conditions table with three columns: fiber, power, stimulation duration. "Fill combinations" takes a list of fibers, a list of powers and a list of durations and writes one row per combination; the rows can then be edited or deleted one by one. The table is what is saved.
+- Bottom: the checks in green or red, the number of trials, the total duration, and a plot of the planned timeline.
+
+### 7.6 Choosing and running
+
+- A protocol dropdown in the Acquisition group of the left panel, above Experiment. The first entry is "No stimulation": a recording of a typed length in frames, as before. With any other protocol the length comes from the protocol and is read-only.
+- During a run the left panel shows the trial number of the total, the fiber and power of the current trial, and the time left.
+- Stop ends the run early and the files stay valid. There is no pause.
 
 ## 8. GUI
 
@@ -364,6 +425,13 @@ Each color means one thing everywhere. All of them are set in `gui/theme.py`.
 - Grey: idle buttons, the chosen mode tab, switched-on panels, selected rows, disabled controls, unknown state. The RECORDING indicator is a light box with dark text (not red, because red means stop).
 - ROI and trace colors are data colors and stand outside this rule.
 
+### 8.12 Full frame in Live, ROI positions and ROI lock (Decided, 18 December 2026; not built)
+
+- Full frame: a small toggle button beside Live in the Acquisition group. Live only, for alignment. The camera restarts with the whole sensor (1200 x 1200) and the recipe exposure; the switch takes about a second. A dashed rectangle marks the recipe region and the fiber ROIs are drawn at their true place. While it is on, the recipe line reads "Full frame 1200 x 1200". Pressing Experiment switches it off; it is disabled during an experiment and off at every start of the app.
+- ROIs are visible and can be edited in both views, in Live and during an experiment as before.
+- ROI positions: a fiber set file holds sensor pixels, so the same set is correct in the recipe region and in full frame. The ROI file saved with each recording holds pixels of the saved movie (pixel 0, 0 is the first pixel of the `.pid`), so the analysis needs nothing else. The app converts at the start of each recording; the `.pii` holds the region and binning. A ROI partly outside the recorded region stops the start, with its name in the message. This settles open point 20.
+- ROI lock: after a successful "Find fibers" the ROIs are locked (no move, rename, add or delete) and a lock button in the ROI list shows it. Unlocking is allowed but marks the fiber scan as out of date; a protocol with stimulation then refuses to start until a new scan. ROIs are also locked during every experiment.
+
 ## 9. Safety and reliability
 
 - Laser off when a recording stops, when the program closes, and when an error occurs
@@ -402,7 +470,7 @@ Each color means one thing everywhere. All of them are set in `gui/theme.py`.
 17. Decided: USB 3 for now, PCIe if needed.
 18. Ask Teledyne: correct clear mode for the 95B (the manual contradicts itself), trigger pulse width, trigger delay and jitter.
 19. Decided: if the window crashes during an experiment, the planned frames are finished and a rescue window is shown (section 5.4).
-20. Fiber set files and camera region: store ROI positions in sensor pixels, or keep image pixels and remember the camera region with the set. Matters once the camera region differs between sessions, and for the galvo calibration.
+20. Decided (18 December 2026, section 8.12): fiber sets in sensor pixels, the ROI file of a recording in movie pixels. Was: store ROI positions in sensor pixels, or keep image pixels and remember the camera region with the set. Matters once the camera region differs between sessions, and for the galvo calibration.
 
 ## 12. Suggested build order
 
