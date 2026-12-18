@@ -163,6 +163,8 @@ class Board:
         # asked only when the gate opens; a timed gate waveform (protocols,
         # later) must ask it too before it starts.
         self.gate_check = None
+        # The timed laser pulses of a protocol, while one is prepared or runs.
+        self._pulse_plan = None
 
     # --- open and close -----------------------------------------------------
 
@@ -207,7 +209,9 @@ class Board:
         if not self.is_open:
             return
         problems = []
-        for step in (self._laser_off, self._stop_waveform_only, self._write_park):
+        for step in (
+            self.stop_pulse_plan, self._laser_off, self._stop_waveform_only, self._write_park
+        ):
             try:
                 step()
             except Exception as error:
@@ -272,6 +276,53 @@ class Board:
         self._guarded(self._hw_laser_gate, True)
         self.laser_on = True
         log.info("Laser gate ON")
+
+    # --- timed laser pulses of a protocol -----------------------------------
+
+    # True for a board that sends the camera triggers itself. Then frames and
+    # laser pulses share one clock. The simulated board does not: the simulated
+    # camera times itself.
+    triggers_camera = False
+
+    def prepare_pulse_plan(self, plan):
+        """Get ready to fire one laser pulse in the dark gap of given frames.
+
+        plan: frame_rate_hz, total_frames, pulse_delay_ms (from the start of a
+        frame to its pulse), pulse_ms, and stim_frames, a list of
+        (first frame, number of frames) counted from 0. Raises if the board or
+        the laser is not ready; then nothing is prepared.
+        """
+        self._need_open()
+        if plan["pulse_delay_ms"] + plan["pulse_ms"] > 1000.0 / plan["frame_rate_hz"]:
+            raise ValueError("The laser pulse does not fit in the frame period.")
+        problem = self.gate_check() if self.gate_check is not None else ""
+        if problem and plan["stim_frames"]:
+            raise RuntimeError(f"Laser pulses not started: {problem}")
+        self._guarded(self._hw_prepare_pulse_plan, plan)
+        self._pulse_plan = plan
+
+    def start_pulse_plan(self):
+        """Start the prepared pulses (and the camera triggers, on a board that sends them)."""
+        if self._pulse_plan is None:
+            raise RuntimeError("No laser pulses were prepared.")
+        self._guarded(self._hw_start_pulse_plan)
+        log.info("Laser pulse plan started: %d stimulations", len(self._pulse_plan["stim_frames"]))
+
+    def stop_pulse_plan(self):
+        """Stop the timed pulses. Does nothing if none run."""
+        if self._pulse_plan is None:
+            return
+        self._pulse_plan = None
+        self._hw_stop_pulse_plan()
+
+    def _hw_prepare_pulse_plan(self, plan):
+        raise NotImplementedError
+
+    def _hw_start_pulse_plan(self):
+        raise NotImplementedError
+
+    def _hw_stop_pulse_plan(self):
+        raise NotImplementedError
 
     # --- state ---------------------------------------------------------------
 
@@ -414,6 +465,16 @@ class SimulatedBoard(Board):
     def _hw_laser_gate(self, on):
         self.written.append(("gate", bool(on)))
 
+    def _hw_prepare_pulse_plan(self, plan):
+        pulses = sum(count for _first, count in plan["stim_frames"])
+        self.written.append(("pulse plan", len(plan["stim_frames"]), pulses))
+
+    def _hw_start_pulse_plan(self):
+        self.written.append(("pulse plan start",))
+
+    def _hw_stop_pulse_plan(self):
+        self.written.append(("pulse plan stop",))
+
 
 class NiBoard(Board):
     """A real NI board through nidaqmx. Not tested on the rig yet.
@@ -490,6 +551,20 @@ class NiBoard(Board):
         with self._nidaqmx.Task() as task:
             task.do_channels.add_do_chan(self._channel("laser_gate_line"))
             task.write(bool(on), auto_start=True)
+
+    def _hw_prepare_pulse_plan(self, plan):
+        # To build on the rig (PCIe-6321): a counter sends the camera triggers,
+        # and the laser gate on a port0 line is clocked from the same source.
+        raise RuntimeError(
+            "Timed stimulation on the NI board is not built yet. "
+            "Protocols run with the simulated board only."
+        )
+
+    def _hw_start_pulse_plan(self):
+        pass
+
+    def _hw_stop_pulse_plan(self):
+        pass
 
 
 def emergency_gate_off(hardware):

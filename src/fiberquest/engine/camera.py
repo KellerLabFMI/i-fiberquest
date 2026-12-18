@@ -238,6 +238,9 @@ class SimulatedCamera(Camera):
         self._add_setting(Setting("simulated_stim", "Simulated stimulation", "bool", True))
 
         self._rng = np.random.default_rng()
+        # True while a protocol runs: it tells the camera about each stimulation
+        # (simulate_stimulation), and the made-up ones every 100 frames stop.
+        self.external_stimulation = False
         self._make_fibers()
 
     def _make_fibers(self):
@@ -368,6 +371,15 @@ class SimulatedCamera(Camera):
         y = self.SPOT_AT_ZERO_VOLTS[1] + scale * (np.sin(angle) * x_v + np.cos(angle) * y_v)
         return x, y
 
+    def simulate_stimulation(self, x_v, y_v, power_mw):
+        """A protocol stimulates at these galvo volts: the fiber under the spot answers,
+        the others a little."""
+        spot_x, spot_y = self.spot_pixel(x_v, y_v)
+        centres = np.array(self._fiber_centres)
+        distance = np.hypot(centres[:, 0] - spot_x, centres[:, 1] - spot_y)
+        hit = np.exp(-((distance / self.FIBER_RADIUS) ** 6))
+        self._stim_response += self.STIM_RESPONSE_PER_MW * power_mw * (hit + 0.1 * (1 - hit))
+
     def _spot_glow(self):
         """Extra brightness of each fiber from the laser spot (0 when the laser is off)."""
         if self.laser_spot is None:
@@ -387,7 +399,7 @@ class SimulatedCamera(Camera):
         Returns the power in mW if a stimulation starts at this frame, else None.
         The powers take turns.
         """
-        if not self.get_setting("simulated_stim"):
+        if not self.get_setting("simulated_stim") or self.external_stimulation:
             return None
         if self._frame_index == 0 or self._frame_index % self.STIM_EVERY_FRAMES != 0:
             return None

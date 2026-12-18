@@ -49,6 +49,7 @@ from multiprocessing.connection import Client, Listener
 from fiberquest.engine.calibration import FiberScan
 from fiberquest.engine.camera import create_camera
 from fiberquest.engine.daq import create_board, emergency_gate_off
+from fiberquest.engine.experiment import ProtocolRun
 from fiberquest.engine.laser import create_laser, emergency_off
 from fiberquest.engine.log import start_log_file
 from fiberquest.engine.recording import Recorder, free_disk_gb
@@ -139,6 +140,7 @@ class EngineProcess:
         self.board = RemoteBoard(self._link)
         self.laser = RemoteLaser(self._link)
         self.fiber_scan = RemoteFiberScan(self._link)
+        self.protocol_run = RemoteProtocolRun(self._link, config)
 
     def is_alive(self):
         return self._process.poll() is None
@@ -314,6 +316,28 @@ class RemoteFiberScan:
         return self._link.call("fiber_scan", "status")
 
 
+class RemoteProtocolRun:
+    """Same methods as ProtocolRun (engine/experiment.py); it runs in the acquisition process."""
+
+    def __init__(self, link, config=None):
+        self._link = link
+        self.config = config
+
+    def start(self, protocol_values, rois, recipe_values=None, fiber_set="", pii_sections=None,
+              seed=None):
+        self._link.call("recorder", "set_config", self.config)
+        return self._link.call(
+            "protocol_run", "start", protocol_values, list(rois), recipe_values=recipe_values,
+            fiber_set=fiber_set, pii_sections=pii_sections, seed=seed,
+        )
+
+    def stop(self):
+        return self._link.call("protocol_run", "stop")
+
+    def status(self):
+        return self._link.call("protocol_run", "status")
+
+
 # Board and laser commands that are still allowed while a fiber scan runs.
 COMMANDS_DURING_SCAN = {"board": ("status", "waveform_path"), "laser": ("status",)}
 
@@ -429,6 +453,22 @@ def main():
     fiber_scan = FiberScan(lambda: targets["board"], recorder, camera)
     targets["fiber_scan"] = fiber_scan
 
+    def fiber_volts():
+        """{fiber number: (x_v, y_v)} of the fibers the last fiber scan found."""
+        result = fiber_scan.result()
+        if result is None:
+            return {}
+        return {
+            fiber["number"]: (fiber["x_v"], fiber["y_v"])
+            for fiber in result["fibers"]
+            if fiber["found"]
+        }
+
+    protocol_run = ProtocolRun(
+        lambda: targets["board"], lambda: targets["laser"], recorder, camera, fiber_volts
+    )
+    targets["protocol_run"] = protocol_run
+
     def make_board_safe():
         """Stop a fiber scan, then laser gate off and mirrors parked.
 
@@ -437,6 +477,7 @@ def main():
         """
         try:
             fiber_scan.stop()
+            protocol_run.stop()
         finally:
             targets["board"].make_safe()
 
@@ -517,6 +558,12 @@ def main():
                     and attribute_name not in COMMANDS_DURING_SCAN[target_name]
                 ):
                     raise RuntimeError("A fiber scan is running. Stop it first.")
+                elif (
+                    target_name in COMMANDS_DURING_SCAN
+                    and protocol_run.is_running()
+                    and attribute_name not in COMMANDS_DURING_SCAN[target_name]
+                ):
+                    raise RuntimeError("A protocol is running. Stop the experiment first.")
                 elif target_name == "laser" and attribute_name == "set_power_mw":
                     attribute = set_laser_power
                 else:
@@ -538,6 +585,7 @@ def main():
     finally:
         try:
             fiber_scan.stop()
+            protocol_run.stop()
         finally:
             try:
                 targets["board"].close()  # laser gate off, mirrors parked

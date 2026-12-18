@@ -93,6 +93,7 @@ class Recorder:
         self._stim_events = deque(maxlen=MAX_TRACE_SAMPLES)  # (frame number, power)
         self._latest_frame = None
         self._latest_frame_id = 0  # goes up by one with every frame, never reset
+        self._frame_count = 0  # frames since the camera was started
         self._latest_means = (0, np.zeros(0), [])  # (frame id, ROI means, the ROIs used)
         self._frame_times = deque(maxlen=50)  # arrival times, for the measured frame rate
 
@@ -172,6 +173,18 @@ class Recorder:
             events = list(self._stim_events)
             self._stim_events.clear()
         return events
+
+    def add_stim_event(self, frame_number, power_mw):
+        """A stimulation started at this frame (told by the protocol that runs)."""
+        with self._lock:
+            self._stim_events.append((int(frame_number), float(power_mw)))
+
+    def frame_count(self):
+        """Number of frames that arrived since the camera was started."""
+        return self._frame_count
+
+    def is_recording(self):
+        return self._recording
 
     def status(self):
         with self._lock:
@@ -293,6 +306,7 @@ class Recorder:
             self._stim_events.clear()
             self._frame_times.clear()
             self._latest_frame = None
+            self._frame_count = 0
             self._frames_saved = 0
             self._frames_dropped = 0
             self._error = None
@@ -370,6 +384,7 @@ class Recorder:
                 with self._lock:
                     self._latest_frame = frame
                     self._latest_frame_id += 1
+                    self._frame_count = frame_number
                     self._latest_means = (self._latest_frame_id, means, rois)
                     self._frame_times.append(time.perf_counter())
                     if rois_version == self._rois_version:  # ROIs did not change meanwhile
