@@ -1,4 +1,7 @@
-"""Protocol mode: write, change and check stimulation protocols.
+"""Experiment setup: what an experiment does.
+
+"No stimulation" only records; its length is set here. A stimulation protocol
+is written, changed and checked here.
 
 Left: the table of conditions (one row is one fiber at one power). Rows are
 selected by clicking them (Ctrl or Shift for several) and deleted with the
@@ -16,30 +19,48 @@ from fiberquest.engine import protocol as protocols
 from fiberquest.gui import theme
 
 NEW_PROTOCOL = "(new protocol)"
+NO_STIMULATION = "No stimulation"
+NO_STIMULATION_KEY = "\x00no stimulation"  # cannot be the name of a protocol file
+NO_STIMULATION_HELP = (
+    "No stimulation: the experiment only records, for the length set at the right.\n"
+    "Press New to write a stimulation protocol."
+)
 COLUMNS = ["Fiber", "Power (mW)"]
 
 
 class ProtocolView(QtWidgets.QWidget):
     # The list of saved protocols changed (saved, deleted): name of the protocol in use.
     protocols_changed = QtCore.pyqtSignal(str)
+    # The length of the experiment without stimulation was changed, in ms.
+    no_stimulation_length_changed = QtCore.pyqtSignal(float)
 
-    def __init__(self, folder, max_power_mw):
+    def __init__(self, folder, max_power_mw, no_stimulation_ms=300000.0):
         super().__init__()
         self.folder = folder
         self.max_power_mw = float(max_power_mw)
         self.fibers = {}  # {number: name} of the fiber set in use
         self.protocol_name = ""  # the saved protocol in use, "" for a new one
+        self.no_stimulation = True  # "No stimulation" is shown, not a protocol
+        self.no_stimulation_ms = float(no_stimulation_ms)
         self.modified = False
-        self.filling = False  # the controls are being filled by the program, not the user
+        # The controls are being built or filled by the program, not changed by the user.
+        self.filling = True
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.ACTIVE_THEME.spacing_px)
-        layout.addWidget(self.build_conditions_box(), stretch=1)
+        # Left: the conditions of a protocol, or a short text for "No stimulation".
+        notice = QtWidgets.QLabel(NO_STIMULATION_HELP)
+        notice.setObjectName("noticeLabel")
+        notice.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.left_stack = QtWidgets.QStackedWidget()
+        self.left_stack.addWidget(notice)
+        self.left_stack.addWidget(self.build_conditions_box())
+        layout.addWidget(self.left_stack, stretch=1)
         layout.addWidget(self.build_right_panel())
 
-        self.refresh_combo()
-        self.show_protocol(protocols.Protocol())
+        self.filling = False
+        self.show_no_stimulation()
 
     # ----- building -----
 
@@ -134,7 +155,21 @@ class ProtocolView(QtWidgets.QWidget):
         protocol_layout.addWidget(self.combo)
         protocol_layout.addLayout(button_row)
         protocol_layout.addWidget(self.modified_label)
-        form = QtWidgets.QFormLayout()
+        # "No stimulation" has one setting: how long to record.
+        self.length_spin = self.ms_spin("Length of the recording")
+        self.length_spin.setRange(20, 86_400_000)
+        self.length_spin.setSingleStep(10000)
+        self.length_spin.setValue(self.no_stimulation_ms)
+        self.length_spin.valueChanged.disconnect(self.on_edited)
+        self.length_spin.valueChanged.connect(self.on_length_edited)
+        self.length_widget = QtWidgets.QWidget()
+        length_form = QtWidgets.QFormLayout(self.length_widget)
+        length_form.setContentsMargins(0, 0, 0, 0)
+        length_form.addRow("Length", self.length_spin)
+        protocol_layout.addWidget(self.length_widget)
+        self.trial_widget = QtWidgets.QWidget()
+        form = QtWidgets.QFormLayout(self.trial_widget)
+        form.setContentsMargins(0, 0, 0, 0)
         form.addRow("Baseline before", self.baseline_before_spin)
         form.addRow("Blocks", self.blocks_spin)
         form.addRow("Trial: pre", self.pre_spin)
@@ -143,7 +178,7 @@ class ProtocolView(QtWidgets.QWidget):
         form.addRow("Trial: post, longest", self.post_max_spin)
         form.addRow("Baseline after", self.baseline_after_spin)
         form.addRow(self.never_twice_check)
-        protocol_layout.addLayout(form)
+        protocol_layout.addWidget(self.trial_widget)
         layout.addWidget(protocol_box)
 
         # Checks: the size of the experiment as a small table, then what is wrong.
@@ -167,6 +202,7 @@ class ProtocolView(QtWidgets.QWidget):
         check_box = QtWidgets.QGroupBox("Checks")
         check_layout = QtWidgets.QVBoxLayout(check_box)
         check_form = QtWidgets.QFormLayout()
+        self.check_form = check_form
         check_form.addRow("Conditions", self.conditions_value)
         check_form.addRow("Trials", self.trials_value)
         check_form.addRow("One trial", self.trial_length_value)
@@ -337,6 +373,20 @@ class ProtocolView(QtWidgets.QWidget):
     def refresh_checks(self):
         if self.filling:
             return
+        self.save_button.setEnabled(not self.no_stimulation and (self.modified or self.protocol_name == ""))
+        self.duplicate_button.setEnabled(not self.no_stimulation)
+        self.delete_button.setEnabled(not self.no_stimulation and self.protocol_name != "")
+        for row in range(3):  # conditions, trials and one trial belong to a protocol
+            self.check_form.setRowVisible(row, not self.no_stimulation)
+        if self.no_stimulation:
+            seconds = self.no_stimulation_ms / 1000
+            self.length_value.setText(f"{seconds / 60:.1f} min" if seconds >= 120 else f"{seconds:g} s")
+            self.state_label.setText("Ready to run")
+            theme.set_style_flag(self.state_label, "ok", True)
+            theme.set_style_flag(self.state_label, "error", False)
+            for widget in (self.errors_label, self.warnings_label, self.names_button):
+                widget.setVisible(False)
+            return
         protocol = self.read_protocol()
         problems = protocols.check_protocol(protocol, self.fibers, self.max_power_mw)
         errors = [p.text for p in problems if p.is_error]
@@ -359,18 +409,22 @@ class ProtocolView(QtWidgets.QWidget):
         self.warnings_label.setText("\n".join(f"\u2022 {text}" for text in warnings))
         self.warnings_label.setVisible(bool(warnings))
         self.names_button.setVisible(bool(warnings))
-        self.save_button.setEnabled(self.modified or self.protocol_name == "")
-        self.delete_button.setEnabled(self.protocol_name != "")
 
     # ----- files -----
 
     def refresh_combo(self):
         self.combo.blockSignals(True)
         self.combo.clear()
-        self.combo.addItem(NEW_PROTOCOL, "")
+        self.combo.addItem(NO_STIMULATION, NO_STIMULATION_KEY)
         for name in protocols.list_protocols(self.folder):
             self.combo.addItem(name, name)
-        self.combo.setCurrentIndex(max(self.combo.findData(self.protocol_name), 0))
+        if self.no_stimulation:
+            chosen = NO_STIMULATION_KEY
+        else:
+            if self.protocol_name == "":
+                self.combo.addItem(NEW_PROTOCOL, "")  # a new protocol that is not saved yet
+            chosen = self.protocol_name
+        self.combo.setCurrentIndex(max(self.combo.findData(chosen), 0))
         self.combo.blockSignals(False)
 
     def may_drop_changes(self):
@@ -383,17 +437,37 @@ class ProtocolView(QtWidgets.QWidget):
 
     def on_protocol_chosen(self, index):
         name = self.combo.itemData(index)
-        if name == self.protocol_name and name != "":
+        if name == "" or (name == self.protocol_name and not self.no_stimulation):
+            return  # the protocol already shown
+        if name == NO_STIMULATION_KEY and self.no_stimulation:
             return
         if not self.may_drop_changes():
             self.refresh_combo()
             return
-        if name == "":
-            self.protocol_name = ""
-            self.show_protocol(protocols.Protocol())
+        if name == NO_STIMULATION_KEY:
+            self.show_no_stimulation()
         else:
             self.open_protocol(name)
         self.refresh_combo()
+
+    def show_no_stimulation(self):
+        """Show "No stimulation": only the length of the recording can be set."""
+        self.no_stimulation = True
+        self.protocol_name = ""
+        self.show_pages()
+        self.set_modified(False)
+        self.refresh_combo()
+
+    def show_pages(self):
+        """Show the controls of a protocol, or those of "No stimulation"."""
+        self.left_stack.setCurrentIndex(0 if self.no_stimulation else 1)
+        self.length_widget.setVisible(self.no_stimulation)
+        self.trial_widget.setVisible(not self.no_stimulation)
+
+    def on_length_edited(self, value):
+        self.no_stimulation_ms = float(value)
+        self.refresh_checks()
+        self.no_stimulation_length_changed.emit(self.no_stimulation_ms)
 
     def open_protocol(self, name):
         try:
@@ -402,6 +476,8 @@ class ProtocolView(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, "Protocol", f"Could not read '{name}'.\n{error}")
             return False
         self.protocol_name = name
+        self.no_stimulation = False
+        self.show_pages()
         self.show_protocol(protocol)
         self.refresh_combo()
         return True
@@ -410,6 +486,8 @@ class ProtocolView(QtWidgets.QWidget):
         if not self.may_drop_changes():
             return
         self.protocol_name = ""
+        self.no_stimulation = False
+        self.show_pages()
         self.show_protocol(protocols.Protocol())
         self.refresh_combo()
 
@@ -458,7 +536,5 @@ class ProtocolView(QtWidgets.QWidget):
         if answer != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         protocols.delete_protocol(self.folder, self.protocol_name)
-        self.protocol_name = ""
-        self.show_protocol(protocols.Protocol())
-        self.refresh_combo()
+        self.show_no_stimulation()
         self.protocols_changed.emit("")

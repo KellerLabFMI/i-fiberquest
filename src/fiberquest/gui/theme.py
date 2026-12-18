@@ -138,6 +138,12 @@ QFrame#sidePanel {{
     border: 1px solid {theme.border};
     border-radius: {radius}px;
 }}
+QFrame#divider {{
+    color: {theme.border};
+    background-color: {theme.border};
+    max-height: 1px;
+    border: none;
+}}
 QGroupBox {{
     border: 1px solid {theme.border};
     border-radius: {radius}px;

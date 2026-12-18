@@ -42,10 +42,13 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         image_view = window.image_view
         trace_view = window.trace_view
 
-        # Experiment length is shown in seconds: 15000 frames at 50 Hz = 5 minutes.
-        assert "5.0 min" in window.duration_label.text()
-        window.frames_spin.setValue(40)
-        assert "0.8 s" in window.duration_label.text()
+        # "No stimulation" is 5 minutes long unless changed; its length is set in
+        # Experiment setup and shown in the left panel with the time it would end.
+        assert window.duration_label.text().startswith("5.0 min, would end at ")
+        assert window.protocol_view.no_stimulation
+        window.protocol_view.length_spin.setValue(800)
+        assert window.duration_label.text().startswith("0.8 s, would end at ")
+        assert window.config.no_stimulation_ms == 800
 
         # Live view
         window.live_button.click()
@@ -111,7 +114,6 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         window.full_frame_button.click()
         process_events_for(app, 1.0)
         assert image_view.image_item.image.shape == (1200, 1200)
-        assert window.recipe_label.text() == "Full frame 1200 x 1200"
         moved = image_view.get_rois()[0]
         assert (moved.x - before.x, moved.y - before.y) == (400, 520)
         assert image_view.recorded_region_item.isVisible()
@@ -208,6 +210,11 @@ def test_protocol_view_edits_checks_and_saves(tmp_path):
 
     view = ProtocolView(str(tmp_path), max_power_mw=75)
     view.set_fibers({1: "V1 left", 2: "V1 right"})
+    # The view opens on "No stimulation": only a length, nothing to save.
+    assert view.no_stimulation and view.length_widget.isVisibleTo(view)
+    assert not view.save_button.isEnabled() and view.state_label.text() == "Ready to run"
+    view.new_protocol()
+    assert not view.no_stimulation and view.trial_widget.isVisibleTo(view)
     assert "no conditions" in view.errors_label.text()
 
     view.set_conditions(protocols.fill_combinations([(1, "V1 left"), (2, "V1 right")], [1, 5]))
@@ -293,7 +300,7 @@ def test_gui_runs_a_protocol_after_a_fiber_scan(tmp_path):
         assert names == ["No stimulation", "short"]
         window.protocol_combo.setCurrentIndex(1)
         window.on_protocol_chosen()
-        assert not window.frames_spin.isEnabled()
+        assert window.duration_label.text().startswith("about 2.0 s, would end at ")
 
         # Two ROIs on simulated fibers (top left and middle of the 160 x 400 image).
         window.image_view.set_rois(

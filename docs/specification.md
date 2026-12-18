@@ -435,6 +435,16 @@ Each color means one thing everywhere. All of them are set in `gui/theme.py`.
 - Grey: idle buttons, the chosen mode tab, switched-on panels, selected rows, disabled controls, unknown state. The RECORDING indicator is a light box with dark text (not red, because red means stop).
 - ROI and trace colors are data colors and stand outside this rule.
 
+### 8.13 Acquisition group and Experiment setup (Decided and built 18 December 2026)
+
+This replaces the parts of 7.5, 7.6, 8.9 and 8.12 that say otherwise.
+
+- The Acquisition group has two parts with a line between them. Top: Live and a checkbox "Full frame". Bottom: the experiment dropdown ("No stimulation" or a saved protocol), the Experiment button, one line with the length of the chosen experiment and the time of day it ends ("5.0 min, would end at 17:27" before the start, "ends at" while it runs, "about" for a protocol before its post times are drawn), and the recipe line.
+- There is no box for the number of frames. The length of "No stimulation" is typed in ms in Experiment setup and kept in the configuration file (`no_stimulation_ms`, 5 minutes to start).
+- The recipe line always shows the recipe; it does not change in full frame.
+- The Protocol view is called "Experiment setup". Its dropdown starts with "No stimulation", which shows only the length. New starts a stimulation protocol.
+- The dropdown in the left panel chooses what the Experiment button runs. The dropdown in Experiment setup chooses what is edited. They are independent.
+
 ### 8.12 Full frame in Live, ROI positions and ROI lock (Decided and built 18 December 2026; simulated camera only)
 
 - Full frame: a small toggle button beside Live in the Acquisition group. Live only, for alignment. The camera restarts with the whole sensor (1200 x 1200) and the recipe exposure; the switch takes about a second. A dashed rectangle marks the recipe region and the fiber ROIs are drawn at their true place. While it is on, the recipe line reads "Full frame 1200 x 1200". Pressing Experiment switches it off; it is disabled during an experiment and off at every start of the app.

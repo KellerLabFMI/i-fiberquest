@@ -25,6 +25,7 @@ _FILE_HEADER = """\
 # fiber_set_folder: where the named fiber sets (ROIs of a patch cable) are kept
 # fiber_set:      the fiber set that is loaded when the app starts
 # protocol_folder: where the stimulation protocols are kept
+# no_stimulation_ms: length of an experiment without stimulation, in ms
 # experiment_recipe: how every experiment is recorded (engine/recipe.py);
 #                 only values that differ from the defaults need to be here
 # online_analysis: settings of the online analysis widgets, one block per widget
@@ -57,6 +58,8 @@ class Config:
     # The experiment recipe: {setting name: value}. Missing ones take the
     # defaults of engine/recipe.py.
     experiment_recipe: dict = field(default_factory=dict)
+    # Length of an experiment that only records ("No stimulation"), in ms.
+    no_stimulation_ms: float = 300000.0
 
 
 def _absolute(path_text):
@@ -90,6 +93,7 @@ def load_config(path=None):
         hardware=dict(values.get("hardware") or {}),
         laser_power_presets_mw=_power_presets(values.get("laser_power_presets_mw")),
         experiment_recipe=dict(values.get("experiment_recipe") or {}),
+        no_stimulation_ms=float(values.get("no_stimulation_ms", 300000.0)),
     )
 
 
@@ -122,6 +126,7 @@ def save_config(config, path=None):
         "hardware": config.hardware,
         "laser_power_presets_mw": [float(value) for value in config.laser_power_presets_mw],
         "experiment_recipe": config.experiment_recipe,
+        "no_stimulation_ms": float(config.no_stimulation_ms),
     }
     with open(path, "w", encoding="utf-8") as f:
         f.write(_FILE_HEADER)

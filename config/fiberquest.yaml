@@ -5,8 +5,34 @@
 # stack_id_file:  text file holding the last used stackID (one number)
 # default_camera: simulated or prime95b
 # file_prefix:    file names are <file_prefix><stackID>, for example S1-T123
+# fiber_set_folder: where the named fiber sets (ROIs of a patch cable) are kept
+# fiber_set:      the fiber set that is loaded when the app starts
+# protocol_folder: where the stimulation protocols are kept
+# no_stimulation_ms: length of an experiment without stimulation, in ms
+# experiment_recipe: how every experiment is recorded (engine/recipe.py);
+#                 only values that differ from the defaults need to be here
+# online_analysis: settings of the online analysis widgets, one block per widget
+# laser_power_presets_mw: the four power preset buttons of the Laser group
+# hardware:       NI board, galvo mirrors, laser gate and laser USB link
+#                 (see engine/daq.py and engine/laser.py); only values that
+#                 differ from the defaults need to be here.
+#                 laser_max_power_mw: highest laser power setting FiberQuest may
+#                 send. Edit it only while FiberQuest is closed: the app writes
+#                 this file from what it holds in memory.
 
-save_folder: data
-stack_id_file: data/stackid.txt
+save_folder: C:\Users\lupoleon_local\AppData\Local\Temp\pytest-of-lupoleon_local\pytest-121\test_gui_live_rois_modes_and_e0\data
+stack_id_file: C:\Users\lupoleon_local\AppData\Local\Temp\pytest-of-lupoleon_local\pytest-121\test_gui_live_rois_modes_and_e0\stackid.txt
 default_camera: simulated
 file_prefix: S1-T
+fiber_set_folder: D:\Claude\lupoleon_local\code\zapmap\config\fiber_sets
+fiber_set: ''
+protocol_folder: D:\Claude\lupoleon_local\code\zapmap\config\protocols
+online_analysis: {}
+hardware: {}
+laser_power_presets_mw:
+- 1.0
+- 2.5
+- 5.0
+- 25.0
+experiment_recipe: {}
+no_stimulation_ms: 800.0

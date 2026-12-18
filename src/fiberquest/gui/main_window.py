@@ -10,6 +10,8 @@ of the left panel; all other settings are behind its Settings button.
 The window only shows what the engine reports and sends commands to it.
 """
 
+from datetime import datetime, timedelta
+
 from PyQt6 import QtCore, QtWidgets
 
 from fiberquest.engine import fiber_sets
@@ -34,7 +36,6 @@ POLL_INTERVAL_MS = 30
 BOARD_POLL_EVERY = 4
 # Program the acquisition process shows if this window disappears during an experiment.
 RESCUE_WINDOW_MODULE = "fiberquest.gui.rescue_window"
-DEFAULT_EXPERIMENT_FRAMES = 15000
 
 # Names shown in the Hardware group. One not listed here is shown by its engine name.
 CAMERA_LABELS = {"simulated": "Simulated", "prime95b": "Prime 95B"}
@@ -83,7 +84,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image_view = ImageView(config.fiber_set_folder)
         self.trace_view = TraceView()
         self.scan_view = ScanView(self.board, self.fiber_scan)
-        self.protocol_view = ProtocolView(config.protocol_folder, self.max_laser_power_mw())
+        self.protocol_view = ProtocolView(
+            config.protocol_folder, self.max_laser_power_mw(), config.no_stimulation_ms
+        )
+        self.protocol_view.no_stimulation_length_changed.connect(self.on_no_stimulation_length)
+        self.experiment_end = None  # when the experiment that runs will end
+        self.expected_frames = 0  # length of the experiment chosen in the left panel
         self.image_view.rois_changed.connect(self.on_rois_changed)
         self.scan_view.scan_finished.connect(self.on_scan_finished)
         self.image_view.scan_lock_released.connect(self.on_scan_lock_released)
@@ -142,8 +148,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.experiment_button.setToolTip("Save a recording of the length below")
         self.live_button.clicked.connect(self.toggle_live)
         # Live only: look at the whole sensor, for alignment.
-        self.full_frame_button = QtWidgets.QPushButton("Full frame")
-        self.full_frame_button.setCheckable(True)
+        self.full_frame_button = QtWidgets.QCheckBox("Full frame")
         self.full_frame_button.setToolTip(
             "Live only: show the whole sensor, to align the fibers. "
             "The dashed rectangle is the region an experiment records."
@@ -162,18 +167,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.trial_label.setWordWrap(True)
         self.trial_label.setVisible(False)
 
-        self.frames_spin = QtWidgets.QSpinBox()
-        self.frames_spin.setRange(1, 10_000_000)
-        self.frames_spin.setSingleStep(500)
-        self.frames_spin.setValue(DEFAULT_EXPERIMENT_FRAMES)
-        self.frames_spin.setSuffix(" frames")
-        self.frames_spin.setToolTip("Length of an experiment")
-        self.frames_spin.valueChanged.connect(self.update_duration_label)
+        # How long the chosen experiment is and at what time it ends.
         self.duration_label = QtWidgets.QLabel()
-        self.duration_label.setObjectName("dimLabel")
-        length_row = QtWidgets.QHBoxLayout()
-        length_row.addWidget(self.frames_spin)
-        length_row.addWidget(self.duration_label, stretch=1)
+        self.duration_label.setToolTip(
+            "Length of the experiment and the time of day it ends. The length of "
+            "'No stimulation' is set in Experiment setup."
+        )
+        # A line between the Live part and the Experiment part.
+        divider = QtWidgets.QFrame()
+        divider.setFrameShape(QtWidgets.QFrame.Shape.HLine)
+        divider.setObjectName("divider")
 
         acquisition_box = QtWidgets.QGroupBox("Acquisition")
         acquisition_layout = QtWidgets.QVBoxLayout(acquisition_box)
@@ -181,9 +184,10 @@ class MainWindow(QtWidgets.QMainWindow):
         live_row.addWidget(self.live_button, stretch=1)
         live_row.addWidget(self.full_frame_button)
         acquisition_layout.addLayout(live_row)
+        acquisition_layout.addWidget(divider)
         acquisition_layout.addWidget(self.protocol_combo)
         acquisition_layout.addWidget(self.experiment_button)
-        acquisition_layout.addLayout(length_row)
+        acquisition_layout.addWidget(self.duration_label)
         # How every experiment is recorded (Settings > Experiment acquisition).
         self.recipe_label = QtWidgets.QLabel()
         self.recipe_label.setObjectName("dimLabel")
@@ -369,10 +373,10 @@ class MainWindow(QtWidgets.QMainWindow):
         return panel
 
     def build_mode_area(self):
-        """Image / Scan / Protocol / Traces switch on top, the chosen view underneath."""
+        """Image / Scan / Experiment setup / Traces switch on top, the chosen view underneath."""
         self.image_mode_button = QtWidgets.QPushButton("Image")
         self.scan_mode_button = QtWidgets.QPushButton("Scan")
-        self.protocol_mode_button = QtWidgets.QPushButton("Protocol")
+        self.protocol_mode_button = QtWidgets.QPushButton("Experiment setup")
         self.trace_mode_button = QtWidgets.QPushButton("Traces")
         theme.set_button_icon(self.image_mode_button, "image")
         theme.set_button_icon(self.scan_mode_button, "crosshair")
@@ -389,6 +393,7 @@ class MainWindow(QtWidgets.QMainWindow):
             button.setCheckable(True)
             button.setMinimumWidth(120)
             self.mode_buttons.addButton(button, index)
+        self.protocol_mode_button.setMinimumWidth(190)  # the longest name, bold while chosen
         self.image_mode_button.setChecked(True)
 
         self.mode_stack = QtWidgets.QStackedWidget()
@@ -495,9 +500,7 @@ class MainWindow(QtWidgets.QMainWindow):
             limits = {s.name: s.maximum for s in self.camera.list_settings()}
             values["roi_width"] = limits["roi_width"]
             values["roi_height"] = limits["roi_height"]
-            self.recipe_label.setText(f"Full frame {values['roi_height']} x {values['roi_width']}")
-        else:
-            self.recipe_label.setText(self.recipe.summary())
+        self.recipe_label.setText(self.recipe.summary())
         read_only = {s.name for s in self.camera.list_settings() if s.read_only}
         changed = {
             name: value
@@ -508,6 +511,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.apply_camera_settings(changed)
         self.image_view.set_region(self.camera_region())
         self.show_recorded_region()
+        self.on_protocol_chosen()  # the length in frames follows the frame rate
 
     def show_recorded_region(self):
         """In full frame, mark the region of the recipe on the image."""
@@ -853,20 +857,30 @@ class MainWindow(QtWidgets.QMainWindow):
         self.on_protocol_chosen()
 
     def on_protocol_chosen(self, *_):
-        """With a protocol the length comes from the protocol and cannot be typed."""
+        """Work out how long the chosen experiment is."""
+        if not hasattr(self, "protocol_combo") or not hasattr(self, "recipe"):
+            return  # the window is still being built
         name = self.chosen_protocol()
-        self.frames_spin.setEnabled(name == "" and not self.is_recording)
+        frame_ms = self.recipe.frame_ms
+        self.expected_frames = protocols.to_frames(self.config.no_stimulation_ms, frame_ms)
         if name:
             try:
                 protocol = protocols.load_protocol(self.config.protocol_folder, name)
+                # The real length is known at the start, when the post times are drawn.
+                self.expected_frames = protocols.expected_frames(protocol, frame_ms)
             except (OSError, ValueError):
-                return
-            # The real length is known at the start, when the post times are drawn.
-            self.frames_spin.setValue(protocols.expected_frames(protocol, self.recipe.frame_ms))
+                self.expected_frames = 0
         self.experiment_button.setToolTip(
             f"Record and run the protocol '{name}'" if name
-            else "Save a recording of the length below"
+            else "Record without stimulation (length: see Experiment setup)"
         )
+        self.update_duration_label()
+
+    def on_no_stimulation_length(self, length_ms):
+        """The length of "No stimulation" was changed in Experiment setup."""
+        self.config.no_stimulation_ms = float(length_ms)
+        self.save_settings()
+        self.on_protocol_chosen()
 
     def start_protocol(self, name):
         """Start an experiment that runs this saved protocol. Returns True if it started."""
@@ -905,6 +919,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.planned_frames = started["total_frames"]
         self.experiment_running = True
+        self.set_experiment_end()
         return True
 
     def show_trial(self, recording):
@@ -927,7 +942,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.trial_label.setVisible(True)
 
     def start_experiment(self):
-        n_frames = self.frames_spin.value()
+        n_frames = max(protocols.to_frames(self.config.no_stimulation_ms, self.recipe.frame_ms), 1)
         self.protocol_running = False
         self.leave_full_frame()
         if not self.rois_fit_the_recording():
@@ -956,6 +971,7 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.planned_frames = n_frames
             self.experiment_running = True
+            self.set_experiment_end()
         self.update_status()
 
     def stop(self):
@@ -989,21 +1005,26 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ----- experiment length -----
 
+    def set_experiment_end(self):
+        """Remember when the experiment that just started will end."""
+        seconds = self.planned_frames / self.recipe.frame_rate_hz
+        self.experiment_end = datetime.now() + timedelta(seconds=seconds)
+
     def update_duration_label(self):
-        """Show the experiment length in seconds or minutes, next to the number of frames."""
-        try:
-            frame_rate = float(self.camera.get_setting("frame_rate_hz"))
-        except ValueError:
-            frame_rate = 0.0  # this camera has no frame rate setting
-        if frame_rate <= 0:
+        """How long the experiment is and at what time of day it ends."""
+        if self.is_recording and self.experiment_end is not None:
+            frames, end, word = self.planned_frames, self.experiment_end, "ends"
+        else:
+            frames = self.expected_frames
+            end = datetime.now() + timedelta(seconds=frames / self.recipe.frame_rate_hz)
+            word = "would end"
+        if not frames:
             self.duration_label.setText("")
             return
-        seconds = self.frames_spin.value() / frame_rate
-        if seconds < 120:
-            duration = f"{seconds:.1f} s"
-        else:
-            duration = f"{seconds / 60:.1f} min"
-        self.duration_label.setText(f"= {duration} at {frame_rate:.0f} Hz")
+        seconds = frames / self.recipe.frame_rate_hz
+        duration = f"{seconds:.1f} s" if seconds < 120 else f"{seconds / 60:.1f} min"
+        about = "about " if self.chosen_protocol() and not self.is_recording else ""
+        self.duration_label.setText(f"{about}{duration}, {word} at {end:%H:%M}")
 
     # ----- polling -----
 
@@ -1223,7 +1244,6 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.live_button.setEnabled(not recording)
         self.experiment_button.setEnabled(recording or not running)
-        self.frames_spin.setEnabled(not recording and self.chosen_protocol() == "")
         self.show_trial(recording)
         for widget in (
             self.settings_button, self.camera_combo, self.board_combo, self.laser_combo,
@@ -1235,6 +1255,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.is_recording = recording
             self.image_view.set_locked(recording)
             self.protocol_view.set_locked(recording)
+        self.update_duration_label()
 
     def show_button(self, button, text, icon_name, running):
         """Text, icon and color of the Live or Experiment button (red while it runs)."""
