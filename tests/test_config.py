@@ -39,6 +39,6 @@ def test_power_presets_are_kept_and_bad_ones_take_the_default(tmp_path):
     assert config.laser_power_presets_mw == DEFAULT_POWER_PRESETS_MW
     config.laser_power_presets_mw[3] = 0.35
     save_config(config, path)
-    assert load_config(path).laser_power_presets_mw == [0.25, 0.5, 0.75, 0.35]
+    assert load_config(path).laser_power_presets_mw == [1.0, 2.5, 5.0, 0.35]
     path.write_text("laser_power_presets_mw: [2, oops]\n", encoding="utf-8")
-    assert load_config(path).laser_power_presets_mw == [2.0, 0.5, 0.75, 1.0]
+    assert load_config(path).laser_power_presets_mw == [2.0, 2.5, 5.0, 25.0]

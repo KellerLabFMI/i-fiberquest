@@ -58,7 +58,7 @@ class Theme:
     corner_radius_px: int = 6
     spacing_px: int = 8
     side_panel_width_px: int = 290
-    primary_button_height_px: int = 52
+    primary_button_height_px: int = 34
 
 
 DARK = Theme(
@@ -170,7 +170,7 @@ QPushButton:disabled {{
 }}
 QPushButton#liveButton, QPushButton#experimentButton, QPushButton#stopButton {{
     color: {theme.on_color_text};
-    font-size: {theme.font_size_pt + 4}pt;
+    font-size: {theme.font_size_pt + 1}pt;
     font-weight: bold;
     min-height: {theme.primary_button_height_px}px;
 }}
@@ -193,6 +193,10 @@ QPushButton#laserButton:checked, QPushButton#emissionButton:checked {{
     border-color: {theme.laser};
     color: {theme.on_color_text};
     font-weight: bold;
+}}
+/* A power preset above the highest power allowed: it cannot be used. */
+QPushButton[outOfRange="true"] {{
+    color: {theme.text_dim};
 }}
 QLabel#stateLabel {{
     font-size: {theme.font_size_pt + 3}pt;

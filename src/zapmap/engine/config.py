@@ -12,7 +12,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / "zapmap.yaml"
 
-DEFAULT_POWER_PRESETS_MW = [0.25, 0.5, 0.75, 1.0]
+DEFAULT_POWER_PRESETS_MW = [1.0, 2.5, 5.0, 25.0]
 
 _FILE_HEADER = """\
 # zapmap settings. Plain text; edit by hand or from the app.

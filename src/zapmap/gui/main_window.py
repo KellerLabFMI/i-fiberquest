@@ -39,8 +39,8 @@ BOARD_CHOICE_LABELS = {"simulated": "Simulated", "ni": "NI board"}
 LASER_CHOICE_LABELS = {"none": "Gate only (no USB)", "simulated": "Simulated", "obis": "OBIS (USB)"}
 # Holding a power preset button this long saves the current power in it.
 PRESET_HOLD_MS = 1000
-# How long the "Preset saved" line stays.
-PRESET_NOTE_MS = 3000
+# How long a preset button reads "Saved" after its power was saved.
+PRESET_NOTE_MS = 1500
 # The power slider has this many steps between the lowest and the highest power.
 POWER_SLIDER_STEPS = 200
 # Hardware settings that belong to the laser's USB link. A change of one of
@@ -122,7 +122,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.experiment_button = QtWidgets.QPushButton("Experiment")
         self.experiment_button.setObjectName("experimentButton")
         for button in (self.live_button, self.experiment_button):
-            button.setIconSize(QtCore.QSize(22, 22))
+            button.setIconSize(QtCore.QSize(18, 18))
         self.live_button.setToolTip("Show the camera without saving")
         self.experiment_button.setToolTip("Save a recording of the length below")
         self.live_button.clicked.connect(self.toggle_live)
@@ -149,22 +149,22 @@ class MainWindow(QtWidgets.QMainWindow):
         acquisition_layout.addLayout(length_row)
 
         # Laser: emission, gate and park on one row, always in reach. Emission
-        # and Gate are blue while on; the line under the power says it in words.
-        self.laser_button = QtWidgets.QPushButton("Gate")
+        # and Gate say their state in words and are blue while on.
+        self.laser_button = QtWidgets.QPushButton()
         self.laser_button.setObjectName("laserButton")
         self.laser_button.setCheckable(True)
-        self.laser_button.setMinimumHeight(40)
+        self.laser_button.setMinimumHeight(46)
         self.laser_button.setToolTip("Open or close the laser gate (the line of the DAQ board)")
         self.laser_button.clicked.connect(self.toggle_laser)
         self.park_button = QtWidgets.QPushButton("Park")
-        self.park_button.setMinimumHeight(40)
+        self.park_button.setMinimumHeight(46)
         self.park_button.setToolTip("Stop any scan and send the mirrors to the park position")
         self.park_button.clicked.connect(self.park_mirrors)
         # Over USB: emission on/off and the power setting.
-        self.emission_button = QtWidgets.QPushButton("Emission")
+        self.emission_button = QtWidgets.QPushButton()
         self.emission_button.setObjectName("emissionButton")
         self.emission_button.setCheckable(True)
-        self.emission_button.setMinimumHeight(40)
+        self.emission_button.setMinimumHeight(46)
         self.emission_button.setToolTip(
             "Switch the laser emission on or off over USB. Light comes out only while the gate is open."
         )
@@ -197,19 +197,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preset_note_timer = QtCore.QTimer(self)
         self.preset_note_timer.setSingleShot(True)
         self.preset_note_timer.setInterval(PRESET_NOTE_MS)
-        self.preset_note_timer.timeout.connect(self.update_board_status)
+        self.preset_note_timer.timeout.connect(self.show_preset_values)
         for index in range(len(self.config.laser_power_presets_mw)):
             button = QtWidgets.QPushButton()
-            button.setToolTip("Click: set this power. Hold for 1 s: save the current power here.")
+            button.setCheckable(True)  # shown as chosen while the laser is set to this power
             # index=... keeps the number of this turn of the loop.
             button.pressed.connect(lambda index=index: self.on_preset_pressed(index))
             button.released.connect(self.preset_hold_timer.stop)
             button.clicked.connect(lambda _checked, index=index: self.on_preset_clicked(index))
             self.preset_buttons.append(button)
         self.show_preset_values()
-        self.power_label = QtWidgets.QLabel()
-        self.power_label.setObjectName("dimLabel")
-        self.power_label.setWordWrap(True)
         self.laser_note = QtWidgets.QLabel()
         self.laser_note.setObjectName("dimLabel")
         self.laser_note.setWordWrap(True)
@@ -275,7 +272,6 @@ class MainWindow(QtWidgets.QMainWindow):
         laser_layout.addLayout(button_row)
         laser_layout.addLayout(power_row)
         laser_layout.addLayout(preset_row)
-        laser_layout.addWidget(self.power_label)
         laser_layout.addWidget(self.laser_note)
 
         # Status
@@ -645,8 +641,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preset_saved = True
         self.save_settings()
         self.show_preset_values()
-        self.power_label.setText(f"Preset {self.held_preset + 1} saved: {power_mw:g} mW")
-        self.preset_note_timer.start()
+        self.preset_buttons[self.held_preset].setText("Saved")
+        self.preset_note_timer.start()  # then the button shows its power again
 
     def on_preset_clicked(self, index):
         if self.preset_saved:
@@ -659,8 +655,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 self,
                 "Laser power",
                 f"The preset {power_mw:g} mW is outside the allowed range "
-                f"({self.power_spin.minimum():g} to {self.power_spin.maximum():g} mW).",
+                f"({self.power_spin.minimum():g} to {self.power_spin.maximum():g} mW). The highest power "
+                "is laser_max_power_mw in config/zapmap.yaml; change it while zapmap is closed.",
             )
+            self.update_board_status()
             return
         self.show_power(power_mw)
         self.set_laser_power()
@@ -847,24 +845,25 @@ class MainWindow(QtWidgets.QMainWindow):
             self.hardware_note.setVisible(note != "")
 
     def show_laser_controls(self, laser, gate_open):
-        """Emission button, power controls and the state line. With "Gate only"
-        (no USB link) the emission button and the power controls are hidden."""
+        """The Emission and Gate buttons say their state; the power controls show
+        the laser's setting. With "Gate only" (no USB link) the emission button
+        and the power controls are hidden."""
+        self.laser_button.setText("Gate\nOPEN" if gate_open else "Gate\nclosed")
         usb = laser["laser"] != "none"
-        gate = "OPEN" if gate_open else "closed"
         for widget in (self.emission_button, self.power_slider, self.power_spin, *self.preset_buttons):
             widget.setVisible(usb)
         if not usb:
-            self.power_label.setText(f"Gate {gate}")
             return
         connected = laser["connected"]
         if not connected:
-            emission = "unknown (no USB link)"
+            emission = "no link"
         elif laser["emission_on"]:
             emission = "ON"
         elif laser["starting"]:
-            emission = "starting..."
+            emission = "starting"
         else:
             emission = "off"
+        self.emission_button.setText(f"Emission\n{emission}")
         self.emission_button.setChecked(connected and (laser["emission_on"] or laser["starting"]))
         self.emission_button.setEnabled(connected)
         # The number box and the slider run from the laser's lowest power to the max.
@@ -883,23 +882,24 @@ class MainWindow(QtWidgets.QMainWindow):
         can_set = connected and not gate_open
         for widget in (self.power_slider, self.power_spin):
             widget.setEnabled(can_set)
+            widget.setToolTip(
+                f"Laser power setting, up to {laser['max_power_mw']:g} mW (not the power at the fiber tip). "
+                f"The laser measures {laser['power_output_mw']:.2f} mW now (about 0 while the gate is closed). "
+                "The power cannot be changed while the gate is open."
+            )
         for button, power_mw in zip(self.preset_buttons, self.config.laser_power_presets_mw):
             in_range = laser["min_power_mw"] <= power_mw <= laser["max_power_mw"]
-            # A preset outside the range can still be held, to save a new power in it.
+            # A preset outside the range is drawn dim, but it can still be held
+            # to save a new power in it.
+            theme.set_style_flag(button, "outOfRange", not in_range)
             button.setEnabled(can_set)
+            button.setChecked(connected and abs(laser["power_setpoint_mw"] - power_mw) < 0.005)
             button.setToolTip(
                 "Click: set this power. Hold for 1 s: save the current power here."
-                + ("" if in_range else " (This power is outside the allowed range.)")
+                if in_range
+                else f"Above the highest power allowed ({laser['max_power_mw']:g} mW, laser_max_power_mw in "
+                "config/zapmap.yaml). Hold for 1 s to save the current power here."
             )
-        if self.preset_note_timer.isActive():
-            return  # "Preset saved" is still shown
-        text = f"Emission {emission} · Gate {gate}"
-        if connected:
-            text += (
-                f"\nSet {laser['power_setpoint_mw']:.2f} mW (max {laser['max_power_mw']:g}) · "
-                f"measured {laser['power_output_mw']:.2f} mW"
-            )
-        self.power_label.setText(text)
 
     def show_connection(self, dot, connected, tooltip=""):
         """One dot of the Hardware group: green (connected), red (not connected)
