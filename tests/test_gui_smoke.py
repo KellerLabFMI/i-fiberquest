@@ -53,22 +53,25 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert window.recorder.status()["running"]
         frame = image_view.image_item.image
         assert frame is not None and frame.ndim == 2
+        # Live shows the region of the experiment recipe.
+        assert frame.shape == (160, 400)
+        assert window.recipe_label.text() == "50 Hz, 11 ms, 160 x 400"
 
         # Two fiber ROIs and one background ROI
         image_view.add_fiber_roi()
         image_view.add_fiber_roi()
         # A background ROI can only come from a file; the ROI manager no longer adds one.
         image_view.set_rois(
-            image_view.get_rois() + [Roi("background", x=100, y=100, radius=40, is_background=True)]
+            image_view.get_rois() + [Roi("background", x=50, y=40, radius=20, is_background=True)]
         )
         rois = image_view.get_rois()
         assert [roi.name for roi in rois] == ["fiber1", "fiber2", "background"]
         assert rois[2].is_background
 
         # Circle position and size turn back into the same centre and radius.
-        image_view.set_rois([Roi("fiber1", x=300, y=200, radius=40), rois[1], rois[2]])
+        image_view.set_rois([Roi("fiber1", x=200, y=80, radius=20), rois[1], rois[2]])
         first = image_view.get_rois()[0]
-        assert (first.x, first.y, first.radius) == (300, 200, 40)
+        assert (first.x, first.y, first.radius) == (200, 80, 20)
 
         # Selecting in the list selects the circle, and the other way round.
         image_view.roi_list.setCurrentRow(1)

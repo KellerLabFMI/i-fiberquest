@@ -19,6 +19,7 @@ from fiberquest.engine.config import save_config
 from fiberquest.engine.daq import BOARD_NAMES, hardware_values
 from fiberquest.engine.engine_process import EngineProcess, emergency_laser_off
 from fiberquest.engine.laser import LASER_NAMES
+from fiberquest.engine.recipe import camera_values, recipe_from_values
 from fiberquest.gui import theme
 from fiberquest.gui.image_view import ImageView
 from fiberquest.gui.path_label import PathLabel
@@ -99,6 +100,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 lambda on, name=widget.settings_name: self.save_online_analysis(name, {"on": on})
             )
         self.update_camera_offset()
+        self.apply_recipe()
 
         # Show the fiber set used last, so a shift of the fibers is seen at once.
         if config.fiber_set in fiber_sets.list_fiber_sets(config.fiber_set_folder):
@@ -149,6 +151,14 @@ class MainWindow(QtWidgets.QMainWindow):
         acquisition_layout.addWidget(self.live_button)
         acquisition_layout.addWidget(self.experiment_button)
         acquisition_layout.addLayout(length_row)
+        # How every experiment is recorded (Settings > Experiment acquisition).
+        self.recipe_label = QtWidgets.QLabel()
+        self.recipe_label.setObjectName("dimLabel")
+        self.recipe_label.setToolTip(
+            "The experiment recipe: frame rate, exposure, rows x columns. "
+            "Change it in Settings > Experiment acquisition."
+        )
+        acquisition_layout.addWidget(self.recipe_label)
 
         # Laser: emission, gate and park on one row, always in reach. Emission
         # and Gate say their state in words and are blue while on.
@@ -408,6 +418,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_engine_controls_enabled(True)
         self.scan_view.set_engine(self.board, self.fiber_scan)
         self.last_frame = None
+        self.apply_recipe()
         self.image_view.set_saturation_level(self.camera.max_value)
         self.update_camera_offset()
         self.update_duration_label()
@@ -434,6 +445,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_duration_label()
         if was_running:
             self.start_live()
+
+    def apply_recipe(self):
+        """Send the experiment recipe to the camera: exposure, frame rate and region.
+
+        Live and experiments use the same values, so Live shows what will be recorded.
+        """
+        self.recipe = recipe_from_values(self.config.experiment_recipe)
+        self.recipe_label.setText(self.recipe.summary())
+        read_only = {s.name for s in self.camera.list_settings() if s.read_only}
+        changed = {
+            name: value
+            for name, value in camera_values(self.recipe).items()
+            if name not in read_only and self.camera.get_setting(name) != value
+        }
+        if changed:
+            self.apply_camera_settings(changed)
 
     def camera_region(self):
         """Corner of the camera ROI on the sensor and the binning: (x, y, binning)."""
@@ -480,6 +507,16 @@ class MainWindow(QtWidgets.QMainWindow):
             self.save_settings()
         if changes["camera"]:
             self.apply_camera_settings(changes["camera"])
+        if changes["recipe"]:
+            new_values = {**self.config.experiment_recipe, **changes["recipe"]}
+            try:
+                recipe_from_values(new_values).check()
+            except ValueError as error:
+                QtWidgets.QMessageBox.warning(self, "Experiment acquisition", f"Not changed. {error}")
+            else:
+                self.config.experiment_recipe = new_values
+                self.save_settings()
+                self.apply_recipe()
         if changes["hardware"]:
             self.config.hardware.update(changes["hardware"])
             self.protocol_view.set_max_power(self.max_laser_power_mw())
@@ -699,6 +736,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def start_experiment(self):
         n_frames = self.frames_spin.value()
         try:
+            self.recipe.check()  # exposure + readout + laser pulse must fit in the frame
             self.recorder.start_recording(
                 self.image_view.get_rois(),
                 n_frames=n_frames,

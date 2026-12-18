@@ -11,6 +11,12 @@ The window only collects what was changed. The main window applies it
 from PyQt6 import QtWidgets
 
 from fiberquest.engine.daq import list_hardware_settings
+from fiberquest.engine.recipe import (
+    CAMERA_SETTINGS_OF_THE_RECIPE,
+    budget_text,
+    list_recipe_settings,
+    recipe_from_values,
+)
 from fiberquest.gui.settings_form import SettingsForm
 
 # Tabs with board settings: (group in daq.list_hardware_settings, tab title, note).
@@ -57,7 +63,7 @@ def make_page(form, note=""):
 class SettingsDialog(QtWidgets.QDialog):
     def __init__(self, config, camera, analysis_widgets, apply_function, parent=None):
         """apply_function(changes) applies what was changed. changes has the keys
-        "general", "camera", "hardware" and "online_analysis"; each holds only
+        "general", "camera", "recipe", "hardware" and "online_analysis"; each holds only
         the values that are different now (see changes())."""
         super().__init__(parent)
         self.setWindowTitle("Settings")
@@ -70,6 +76,17 @@ class SettingsDialog(QtWidgets.QDialog):
         self.tabs.addTab(self.build_general_page(), "General")
         self.camera_form = SettingsForm()
         self.tabs.addTab(make_page(self.camera_form), "Camera")
+        self.recipe_form = SettingsForm()
+        self.recipe_budget_label = QtWidgets.QLabel()
+        self.recipe_budget_label.setWordWrap(True)
+        recipe_page = make_page(
+            self.recipe_form,
+            "How every experiment is recorded. Set it once on the rig and leave it, so that "
+            "recordings stay comparable. Live uses the same region and exposure. Each frame "
+            "holds the exposure, the readout, one laser pulse and the margin.",
+        )
+        recipe_page.layout().insertWidget(recipe_page.layout().count() - 1, self.recipe_budget_label)
+        self.tabs.addTab(recipe_page, "Experiment acquisition")
         self.hardware_forms = []
         for group, title, note in HARDWARE_TABS:
             form = SettingsForm()
@@ -147,7 +164,17 @@ class SettingsDialog(QtWidgets.QDialog):
         """Show the values as they are now in every tab."""
         for name, edit in self.path_edits.items():
             edit.setText(str(getattr(self.config, name)))
-        self.camera_form.rebuild(self.camera.list_settings())
+        # Exposure, frame rate and region belong to the experiment recipe.
+        self.camera_form.rebuild(
+            [
+                setting
+                for setting in self.camera.list_settings()
+                if setting.name not in CAMERA_SETTINGS_OF_THE_RECIPE
+            ]
+        )
+        recipe = recipe_from_values(self.config.experiment_recipe)
+        self.recipe_form.rebuild(list_recipe_settings(recipe))
+        self.recipe_budget_label.setText(budget_text(recipe))
         for group, form in self.hardware_forms:
             settings = list_hardware_settings(self.config.hardware, group)
             # Which board is used is chosen in the left panel, not here.
@@ -175,6 +202,7 @@ class SettingsDialog(QtWidgets.QDialog):
         return {
             "general": general,
             "camera": self.camera_form.changed_values(),
+            "recipe": self.recipe_form.changed_values(),
             "hardware": hardware,
             "online_analysis": online_analysis,
         }

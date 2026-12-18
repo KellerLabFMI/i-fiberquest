@@ -46,7 +46,7 @@ def test_fiber_scan_finds_the_simulated_fibers(tmp_path):
     camera.set_setting("simulated_stim", False)
     config = Config(save_folder=str(tmp_path), stack_id_file=str(tmp_path / "id.txt"))
     recorder = Recorder(camera, config)
-    board = create_board({"scan_points": 14, "scan_fine_points": 9, "scan_half_width_v": 1.0})
+    board = create_board({"scan_points": 14, "scan_fine_points": 9, "scan_half_width_v": 0.7})
     board.open()
     camera.laser_spot = lambda: (*board.position(), board.laser_on or board.laser_assumed_on)
     scan = FiberScan(lambda: board, recorder, camera)
@@ -56,7 +56,7 @@ def test_fiber_scan_finds_the_simulated_fibers(tmp_path):
 
     # ROIs on four of the simulated fibers (not on one line), plus one on no fiber.
     centres = [camera._fiber_centres[index] for index in (0, 2, 4, 7)]
-    rois = [Roi(f"f{i}", x, y, 30, number=i + 1) for i, (x, y) in enumerate(centres)]
+    rois = [Roi(f"f{i}", x, y, 20, number=i + 1) for i, (x, y) in enumerate(centres)]
     rois.append(Roi("empty", 100, 100, 30, number=9))
     recorder.set_rois(rois)
     recorder.start_preview()

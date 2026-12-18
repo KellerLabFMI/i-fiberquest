@@ -9,6 +9,8 @@ The values live in the block `experiment_recipe` of the configuration file.
 
 from dataclasses import asdict, dataclass
 
+from fiberquest.engine.camera import Setting
+
 ROW_TIME_US_16_BIT = 20.56  # Prime 95B, measured on the rig (specification 3.4)
 
 
@@ -71,3 +73,39 @@ def recipe_from_values(values=None):
 
 def recipe_to_values(recipe):
     return asdict(recipe)
+
+
+def list_recipe_settings(recipe):
+    """The recipe as a list of Setting, for the settings window."""
+    return [
+        Setting("frame_rate_hz", "Frame rate", "float", recipe.frame_rate_hz, 1.0, 200.0, unit="Hz"),
+        Setting("exposure_ms", "Exposure", "float", recipe.exposure_ms, 0.1, 1000.0, unit="ms"),
+        Setting("rows", "Rows", "int", recipe.rows, 1, 1200, unit="px"),
+        Setting("columns", "Columns", "int", recipe.columns, 1, 1200, unit="px"),
+        Setting("pulse_ms", "Laser pulse", "float", recipe.pulse_ms, 0.0, 100.0, unit="ms"),
+        Setting("margin_ms", "Margin", "float", recipe.margin_ms, 0.0, 10.0, unit="ms"),
+    ]
+
+
+def budget_text(recipe):
+    """One line that shows how the frame period is used."""
+    return (
+        f"Exposure {recipe.exposure_ms:g} ms + readout {recipe.readout_ms():.1f} ms + "
+        f"laser pulse {recipe.pulse_ms:g} ms + margin {recipe.margin_ms:g} ms = "
+        f"{recipe.frame_ms - recipe.spare_ms():.1f} of {recipe.frame_ms:g} ms. "
+        f"Longest exposure that fits: {recipe.longest_exposure_ms():.1f} ms."
+    )
+
+
+# Camera settings that the recipe decides. They are not shown on the Camera tab.
+CAMERA_SETTINGS_OF_THE_RECIPE = ("exposure_ms", "frame_rate_hz", "roi_width", "roi_height")
+
+
+def camera_values(recipe):
+    """The recipe as camera settings {name: value}."""
+    return {
+        "exposure_ms": recipe.exposure_ms,
+        "frame_rate_hz": recipe.frame_rate_hz,
+        "roi_width": recipe.columns,
+        "roi_height": recipe.rows,
+    }

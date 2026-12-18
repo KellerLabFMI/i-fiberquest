@@ -193,7 +193,7 @@ class SimulatedCamera(Camera):
     SENSOR_WIDTH = 1200
     SENSOR_HEIGHT = 1200
     N_FIBERS = 9
-    FIBER_RADIUS = 45  # sensor pixels
+    FIBER_RADIUS = 18  # sensor pixels
     BACKGROUND_LEVEL = 100
     NOISE_SD = 5
     N_NOISE_IMAGES = 8
@@ -207,7 +207,7 @@ class SimulatedCamera(Camera):
     # Simulated laser spot: where on the sensor the laser lands for given galvo
     # volts (a scale, a small rotation and a shift), and how much brighter a fiber
     # gets when the spot is on it (autofluorescence).
-    SPOT_PIXELS_PER_VOLT = 400.0
+    SPOT_PIXELS_PER_VOLT = 250.0
     SPOT_ROTATION_DEG = 3.0
     SPOT_AT_ZERO_VOLTS = (612.0, 592.0)
     SPOT_GAIN = 4.0
@@ -242,11 +242,13 @@ class SimulatedCamera(Camera):
 
     def _make_fibers(self):
         """Choose where the fibers are and how each one behaves (done once)."""
-        # Fibers on a 3 x 3 grid, each moved a little so it does not look too regular.
+        # Fibers on a 3 x 3 grid in the middle of the sensor, each moved a little so it
+        # does not look too regular. The whole bundle fits in the 160 x 400 region of
+        # the experiment recipe, like the real one.
         self._fiber_centres = []
         for i in range(self.N_FIBERS):
-            x = 300 + 300 * (i % 3) + self._rng.uniform(-30, 30)
-            y = 300 + 300 * (i // 3) + self._rng.uniform(-30, 30)
+            x = 480 + 120 * (i % 3) + self._rng.uniform(-5, 5)
+            y = 550 + 50 * (i // 3) + self._rng.uniform(-5, 5)
             self._fiber_centres.append((x, y))
         self._fiber_brightness = self._rng.uniform(800, 2500, self.N_FIBERS)
         self._sine_hz = self._rng.uniform(0.05, 0.5, (2, self.N_FIBERS))

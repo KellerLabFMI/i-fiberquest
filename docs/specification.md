@@ -127,7 +127,7 @@ Still open: section 11, points 18 and 19.
 - Before a recording starts, the software calculates exposure + readout + pulse width from the camera's reported readout time. It refuses to start if they do not fit in the frame period.
 - The board that sends the camera triggers also records the aux channels, so the movie and the aux file share one clock.
 
-### 4.1 Experiment recipe (Decided, 18 December 2026; not built)
+### 4.1 Experiment recipe (Decided, 18 December 2026; built in the app except the board trigger)
 
 Every experiment is recorded the same way, so recordings stay comparable. There is one recipe and nothing to choose.
 
@@ -143,6 +143,8 @@ Every experiment is recorded the same way, so recordings stay comparable. There 
 - The recipe is a named block in the configuration file, shown on the Settings tab "Experiment acquisition" with a bar of one frame period drawn to scale. It is meant to be set once on the rig. A second named recipe can be added later without other changes.
 - The left panel shows the recipe as one read-only line under the protocol dropdown, for example "50 Hz, 11 ms, 160 x 400". The values are written to the `.pii`.
 - The check that exposure + readout + pulse + margin fit in the frame period stays as a guard at every start.
+- Built (`engine/recipe.py`): the app sends exposure, frame rate and region to the camera at start and when the recipe changes; these are no longer on the Camera tab. The Settings tab shows the frame budget as one line of text; the bar drawn to scale is not built. A recipe that does not fit is refused when it is changed and at the start of an experiment.
+- The simulated camera has its 9 fibers in the middle of the sensor (3 x 3, 120 px apart sideways, 50 px apart in height, radius 18 px), so the bundle fits in the recipe region.
 - Live uses the same region and exposure, but the camera times itself and the board does not trigger it. So the image in Live looks like what will be recorded.
 
 ## 5. Software architecture
