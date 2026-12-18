@@ -85,10 +85,10 @@ class ImageView(QtWidgets.QWidget):
         self.histogram_plot.hideButtons()
         self.histogram_plot.getPlotItem().hideAxis("left")
         self.histogram_plot.setLogMode(y=True)  # the dark background has most pixels
-        self.histogram_curve = self.histogram_plot.plot(pen=pg.mkPen(colors.accent))
+        self.histogram_curve = self.histogram_plot.plot(pen=pg.mkPen(colors.plot_axis))
         self.levels_region = pg.LinearRegionItem(
             movable=False,
-            brush=theme.see_through_brush(colors.accent),
+            brush=theme.see_through_brush(colors.plot_axis),
             pen=pg.mkPen(colors.selected_roi),
         )
         self.histogram_plot.addItem(self.levels_region)

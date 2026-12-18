@@ -1,6 +1,19 @@
 """All colors and style values of the GUI live here, and nowhere else.
 
 To change the look, edit a Theme below. To swap the theme, change ACTIVE_THEME.
+
+Each color means one thing everywhere (decided 18 December 2026):
+- blue (laser):    the laser. Anything that makes or can make light: the gate
+                   when open, emission on, the ring where the mirrors point.
+- red (danger):    stop or danger. A Stop button while something runs, errors,
+                   hardware that is not connected. Red never means "on".
+- green (ok):      OK or ready. Connected hardware, a Start button that is safe
+                   to press. Never for anything that makes light.
+- amber (caution): warnings that do not stop the work: dropped frames,
+                   saturation, a fiber set that is changed and not saved.
+- grey:            idle buttons, chosen tabs and rows, disabled controls,
+                   unknown state.
+ROI and trace colors are data colors and stand outside this rule.
 """
 
 from dataclasses import dataclass
@@ -26,12 +39,13 @@ class Theme:
     # Buttons
     button: str
     button_hover: str
-    accent: str  # checked buttons, selected list rows
-    accent_text: str  # text on top of accent, live, experiment and stop colors
-    live: str  # Live button
-    experiment: str  # Experiment button
-    stop: str  # Stop button and the RECORDING indicator
-    warning: str  # saturation warning, errors, dropped frames
+    selected: str  # grey: chosen tabs, switched-on buttons, selected list rows
+    # The four colors with a meaning (see the top of this file)
+    laser: str  # blue: the laser gate when open, emission on, where the mirrors point
+    danger: str  # red: Stop buttons, errors, hardware not connected
+    ok: str  # green: connected hardware, Live and Experiment (safe to start)
+    caution: str  # amber: dropped frames, saturation, other warnings that do not stop the work
+    on_color_text: str  # text on top of the laser, danger and ok colors
     # Plots
     plot_background: str
     plot_axis: str
@@ -56,12 +70,12 @@ DARK = Theme(
     text_dim="#7d8590",
     button="#343b45",
     button_hover="#414a56",
-    accent="#4c9be8",
-    accent_text="#ffffff",
-    live="#2e9e6b",
-    experiment="#3b7fd6",
-    stop="#d9534f",
-    warning="#ff6b6b",
+    selected="#56606d",
+    laser="#3d8fe6",
+    danger="#d9534f",
+    ok="#2e9e6b",
+    caution="#f0a83c",
+    on_color_text="#ffffff",
     plot_background="#15181c",
     plot_axis="#a9b1bb",
     roi="#4dd0e1",
@@ -88,12 +102,12 @@ LIGHT = Theme(
     text_dim="#8a94a0",
     button="#e4e7eb",
     button_hover="#d5dae0",
-    accent="#2f6fcf",
-    accent_text="#ffffff",
-    live="#23875a",
-    experiment="#2f6fcf",
-    stop="#c9403c",
-    warning="#c62828",
+    selected="#b9c1cb",
+    laser="#2f6fcf",
+    danger="#c9403c",
+    ok="#23875a",
+    caution="#b26a00",
+    on_color_text="#ffffff",
     plot_background="#ffffff",
     plot_axis="#4a5560",
     roi="#00acc1",
@@ -147,32 +161,37 @@ QPushButton:hover {{
     background-color: {theme.button_hover};
 }}
 QPushButton:checked {{
-    background-color: {theme.accent};
-    color: {theme.accent_text};
+    background-color: {theme.selected};
+    border-color: {theme.text_dim};
+    font-weight: bold;
 }}
 QPushButton:disabled {{
     color: {theme.text_dim};
 }}
 QPushButton#liveButton, QPushButton#experimentButton, QPushButton#stopButton {{
-    color: {theme.accent_text};
+    color: {theme.on_color_text};
     font-size: {theme.font_size_pt + 4}pt;
     font-weight: bold;
     min-height: {theme.primary_button_height_px}px;
 }}
-QPushButton#liveButton {{ background-color: {theme.live}; }}
-QPushButton#experimentButton {{ background-color: {theme.experiment}; }}
-QPushButton#stopButton {{ background-color: {theme.stop}; }}
-QPushButton#liveButton[running="true"], QPushButton#experimentButton[running="true"] {{
-    background-color: {theme.stop};
+QPushButton#liveButton, QPushButton#experimentButton {{ background-color: {theme.ok}; }}
+QPushButton#stopButton {{ background-color: {theme.danger}; }}
+/* A button that reads "Stop" while something runs. */
+QPushButton[running="true"], QPushButton#liveButton[running="true"],
+QPushButton#experimentButton[running="true"] {{
+    background-color: {theme.danger};
+    color: {theme.on_color_text};
+    font-weight: bold;
 }}
 QPushButton#liveButton:disabled, QPushButton#experimentButton:disabled,
 QPushButton#stopButton:disabled {{
     background-color: {theme.button};
     color: {theme.text_dim};
 }}
-QPushButton#laserButton:checked {{
-    background-color: {theme.stop};
-    color: {theme.accent_text};
+QPushButton#laserButton:checked, QPushButton#emissionButton:checked {{
+    background-color: {theme.laser};
+    border-color: {theme.laser};
+    color: {theme.on_color_text};
     font-weight: bold;
 }}
 QLabel#stateLabel {{
@@ -182,11 +201,15 @@ QLabel#stateLabel {{
     padding: 6px;
 }}
 QLabel#stateLabel[recording="true"] {{
-    background-color: {theme.stop};
-    color: {theme.accent_text};
+    background-color: {theme.text};
+    color: {theme.background};
 }}
 QLabel[warning="true"] {{
-    color: {theme.warning};
+    color: {theme.caution};
+    font-weight: bold;
+}}
+QLabel[error="true"] {{
+    color: {theme.danger};
     font-weight: bold;
 }}
 QCheckBox::indicator {{
@@ -197,8 +220,8 @@ QCheckBox::indicator {{
     background-color: {theme.input};
 }}
 QCheckBox::indicator:checked {{
-    background-color: {theme.accent};
-    border-color: {theme.accent};
+    background-color: {theme.text_dim};
+    border-color: {theme.text};
 }}
 QLabel#dimLabel {{
     color: {theme.text_dim};
@@ -222,8 +245,8 @@ def build_palette(theme):
     palette.setColor(roles.Text, QtGui.QColor(theme.text))
     palette.setColor(roles.Button, QtGui.QColor(theme.button))
     palette.setColor(roles.ButtonText, QtGui.QColor(theme.text))
-    palette.setColor(roles.Highlight, QtGui.QColor(theme.accent))
-    palette.setColor(roles.HighlightedText, QtGui.QColor(theme.accent_text))
+    palette.setColor(roles.Highlight, QtGui.QColor(theme.selected))
+    palette.setColor(roles.HighlightedText, QtGui.QColor(theme.text))
     palette.setColor(roles.ToolTipBase, QtGui.QColor(theme.panel))
     palette.setColor(roles.ToolTipText, QtGui.QColor(theme.text))
     palette.setColor(roles.PlaceholderText, QtGui.QColor(theme.text_dim))
@@ -322,8 +345,9 @@ def make_side_panel():
 def set_style_flag(widget, name, on):
     """Switch a stylesheet flag of a widget on or off.
 
-    The stylesheet uses these flags: QLabel[warning="true"] is drawn in the
-    warning color, QLabel#stateLabel[recording="true"] as the recording indicator.
+    The stylesheet uses these flags: QLabel[warning="true"] is drawn in amber,
+    QLabel[error="true"] in red, QLabel#stateLabel[recording="true"] as the
+    recording indicator, QPushButton[running="true"] as a red Stop button.
     """
     value = "true" if on else "false"
     if widget.property(name) == value:

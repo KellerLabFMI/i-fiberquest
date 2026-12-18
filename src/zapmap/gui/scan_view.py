@@ -40,7 +40,7 @@ class ScanView(QtWidgets.QWidget):
         self.image_plot.addItem(self.image_item)
         # Crosshair at the middle of the image. The camera region is always cut
         # from the middle of the sensor, so this is also the middle of the sensor.
-        cross_pen = pg.mkPen(theme.ACTIVE_THEME.warning, width=1, style=QtCore.Qt.PenStyle.DashLine)
+        cross_pen = pg.mkPen(theme.ACTIVE_THEME.plot_axis, width=1, style=QtCore.Qt.PenStyle.DashLine)
         self.cross_vertical = pg.InfiniteLine(angle=90, pen=cross_pen, movable=False)
         self.cross_horizontal = pg.InfiniteLine(angle=0, pen=cross_pen, movable=False)
         self.image_plot.addItem(self.cross_vertical)
@@ -60,7 +60,7 @@ class ScanView(QtWidgets.QWidget):
         self.map_labels = []
         # Where the mirrors point now: a ring on the map.
         self.position_marker = pg.ScatterPlotItem(
-            symbol="o", size=12, brush=None, pen=pg.mkPen(theme.ACTIVE_THEME.accent, width=2)
+            symbol="o", size=12, brush=None, pen=pg.mkPen(theme.ACTIVE_THEME.laser, width=2)
         )
         self.map_plot.addItem(self.position_marker)
         # Always there, empty until the first scan: image left, map right, same width.
@@ -120,7 +120,7 @@ class ScanView(QtWidgets.QWidget):
         self.park_button.clicked.connect(self.park)
         self.manual_message = QtWidgets.QLabel()
         self.manual_message.setWordWrap(True)
-        theme.set_style_flag(self.manual_message, "warning", True)
+        theme.set_style_flag(self.manual_message, "error", True)
 
         grid = QtWidgets.QGridLayout()
         grid.addWidget(QtWidgets.QLabel("X"), 0, 1, QtCore.Qt.AlignmentFlag.AlignHCenter)
@@ -221,6 +221,7 @@ class ScanView(QtWidgets.QWidget):
         running = status["running"]
         self.scan_running = running
         self.find_button.setText(" Stop the scan" if running else " Find fibers")
+        theme.set_style_flag(self.find_button, "running", running)
         self.scan_progress.setMaximum(max(status["total"], 1))
         self.scan_progress.setValue(status["done"])
         self.scan_progress.setFormat(f"{status['phase']}  %v / %m" if status["phase"] else "")
@@ -230,14 +231,17 @@ class ScanView(QtWidgets.QWidget):
         result = status["result"]
         if status["error"]:
             self.scan_message.setText(f"Scan failed: {status['error']}")
-            theme.set_style_flag(self.scan_message, "warning", True)
+            theme.set_style_flag(self.scan_message, "warning", False)
+            theme.set_style_flag(self.scan_message, "error", True)
         elif result is not None and not running:
             self.scan_message.setText(result["message"].capitalize() + ".")
             all_found = all(fiber["found"] for fiber in result["fibers"])
+            theme.set_style_flag(self.scan_message, "error", False)
             theme.set_style_flag(self.scan_message, "warning", not all_found)
         elif running:
             self.scan_message.setText("Scanning. The laser gate is open.")
             theme.set_style_flag(self.scan_message, "warning", False)
+            theme.set_style_flag(self.scan_message, "error", False)
         if result is None:
             return
 

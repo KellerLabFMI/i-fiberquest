@@ -54,7 +54,7 @@ class RescueWindow(QtWidgets.QWidget):
         self.progress_bar = QtWidgets.QProgressBar()
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
-        theme.set_style_flag(self.error_label, "warning", True)
+        theme.set_style_flag(self.error_label, "error", True)
 
         form = QtWidgets.QFormLayout()
         form.addRow("Stack", self.stack_label)

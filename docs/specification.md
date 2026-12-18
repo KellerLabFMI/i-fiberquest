@@ -353,6 +353,17 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 - The laser is read once a second by its own thread; a lost link turns the dot red, closes the gate, and a new connection (with emission off) is tried every 5 s.
 - Stop and the end of Live or an experiment close the gate and keep the emission on (so the next trial does not wait for the laser start-up delay). Closing the app, the window disappearing, a laser error and new laser settings also switch the emission off. If the acquisition process dies, the window closes the gate and switches the emission off itself (`emergency_laser_off`). The rescue window shows the gate and the emission.
 
+### 8.11 What the colors mean (Decided, 18 December 2026)
+
+Each color means one thing everywhere. All of them are set in `gui/theme.py`.
+
+- Blue: the laser. The gate button when open, emission on, the ring where the mirrors point.
+- Red: stop or danger. A button that reads "Stop" while Live, an experiment or a fiber scan runs, error messages, hardware that is not connected. Red never means "on".
+- Green: OK or ready. Connected hardware, and the Live and Experiment buttons (safe to press). Never for anything that makes light.
+- Amber: warnings that do not stop the work: dropped frames, saturation, a fiber set changed and not saved, fibers not found by a scan.
+- Grey: idle buttons, the chosen mode tab, switched-on panels, selected rows, disabled controls, unknown state. The RECORDING indicator is a light box with dark text (not red, because red means stop).
+- ROI and trace colors are data colors and stand outside this rule.
+
 ## 9. Safety and reliability
 
 - Laser off when a recording stops, when the program closes, and when an error occurs

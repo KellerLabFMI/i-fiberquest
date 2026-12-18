@@ -156,6 +156,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.park_button.clicked.connect(self.park_mirrors)
         # Over USB: emission on/off and the power setting.
         self.emission_button = QtWidgets.QPushButton()
+        self.emission_button.setObjectName("emissionButton")
         self.emission_button.setCheckable(True)
         self.emission_button.setToolTip(
             "Switch the laser emission on or off over USB. Light comes out only while the gate is open."
@@ -200,7 +201,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.laser_combo.activated.connect(self.choose_laser)
         self.hardware_note = QtWidgets.QLabel()  # why a device is not connected
         self.hardware_note.setWordWrap(True)
-        theme.set_style_flag(self.hardware_note, "warning", True)
+        theme.set_style_flag(self.hardware_note, "error", True)
         self.settings_button = QtWidgets.QPushButton("Settings")
         theme.set_button_icon(self.settings_button, "settings")
         self.settings_button.setToolTip("Folders, camera, galvos and board, laser, fiber scan, online analysis")
@@ -261,7 +262,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.save_folder_label = PathLabel()
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
-        theme.set_style_flag(self.error_label, "warning", True)
+        theme.set_style_flag(self.error_label, "error", True)
 
         status_box = QtWidgets.QGroupBox("Status")
         status_form = QtWidgets.QFormLayout(status_box)
@@ -786,7 +787,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if connected is None:
             color = colors.text_dim
         else:
-            color = colors.live if connected else colors.warning
+            color = colors.ok if connected else colors.danger
             tooltip = f"{tooltip}: {'connected' if connected else 'not connected'}"
         text = f'<span style="color: {color};">●</span>'
         if dot.text() != text:
@@ -855,7 +856,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.button_looks[button] = look
         button.setText(text)
-        theme.set_button_icon(button, icon_name, theme.ACTIVE_THEME.accent_text)
+        theme.set_button_icon(button, icon_name, theme.ACTIVE_THEME.on_color_text)
         theme.set_style_flag(button, "running", running)
 
     def closeEvent(self, event):
