@@ -10,7 +10,7 @@ The list only shows what it is given and reports clicks; it keeps no ROI data.
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from zapmap.gui import theme
+from fiberquest.gui import theme
 
 COLOR_BUTTON_SIZE = 16
 

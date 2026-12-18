@@ -12,25 +12,25 @@ The window only shows what the engine reports and sends commands to it.
 
 from PyQt6 import QtCore, QtWidgets
 
-from zapmap.engine import fiber_sets
-from zapmap.engine.calibration import result_for_pii
-from zapmap.engine.camera import CAMERA_NAMES
-from zapmap.engine.config import save_config
-from zapmap.engine.daq import BOARD_NAMES, hardware_values
-from zapmap.engine.engine_process import EngineProcess, emergency_laser_off
-from zapmap.engine.laser import LASER_NAMES
-from zapmap.gui import theme
-from zapmap.gui.image_view import ImageView
-from zapmap.gui.path_label import PathLabel
-from zapmap.gui.scan_view import ScanView
-from zapmap.gui.settings_dialog import SettingsDialog
-from zapmap.gui.trace_view import TraceView
+from fiberquest.engine import fiber_sets
+from fiberquest.engine.calibration import result_for_pii
+from fiberquest.engine.camera import CAMERA_NAMES
+from fiberquest.engine.config import save_config
+from fiberquest.engine.daq import BOARD_NAMES, hardware_values
+from fiberquest.engine.engine_process import EngineProcess, emergency_laser_off
+from fiberquest.engine.laser import LASER_NAMES
+from fiberquest.gui import theme
+from fiberquest.gui.image_view import ImageView
+from fiberquest.gui.path_label import PathLabel
+from fiberquest.gui.scan_view import ScanView
+from fiberquest.gui.settings_dialog import SettingsDialog
+from fiberquest.gui.trace_view import TraceView
 
 POLL_INTERVAL_MS = 30
 # The board (mirrors, laser gate) is asked for its state every this many polls.
 BOARD_POLL_EVERY = 4
 # Program the acquisition process shows if this window disappears during an experiment.
-RESCUE_WINDOW_MODULE = "zapmap.gui.rescue_window"
+RESCUE_WINDOW_MODULE = "fiberquest.gui.rescue_window"
 DEFAULT_EXPERIMENT_FRAMES = 15000
 
 # Names shown in the Hardware group. One not listed here is shown by its engine name.
@@ -52,7 +52,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, config, engine, camera_name):
         """engine: an EngineProcess. The camera and the saving run in that process."""
         super().__init__()
-        self.setWindowTitle("zapmap")
+        self.setWindowTitle("FiberQuest")
         self.config = config
         self.engine = engine
         self.camera = engine.camera
@@ -656,7 +656,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 "Laser power",
                 f"The preset {power_mw:g} mW is outside the allowed range "
                 f"({self.power_spin.minimum():g} to {self.power_spin.maximum():g} mW). The highest power "
-                "is laser_max_power_mw in config/zapmap.yaml; change it while zapmap is closed.",
+                "is laser_max_power_mw in config/fiberquest.yaml; change it while FiberQuest is closed.",
             )
             self.update_board_status()
             return
@@ -786,7 +786,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self,
             "Acquisition process ended",
             "The acquisition process has ended unexpectedly. " + (note or "")
-            + " Choose the camera again in the Hardware group, or restart zapmap.",
+            + " Choose the camera again in the Hardware group, or restart FiberQuest.",
         )
 
     def set_engine_controls_enabled(self, enabled):
@@ -818,7 +818,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if laser["connected"] and laser["gate_problem"]:
             notes.append(f"Gate stays closed: {laser['gate_problem']}")
         if laser["connected"] and laser["auto_start"]:
-            notes.append("The laser has auto-start ON: it emits at power-up without zapmap.")
+            notes.append("The laser has auto-start ON: it emits at power-up without FiberQuest.")
         self.laser_note.setText("\n".join(notes))
         self.laser_note.setVisible(self.laser_note.text() != "")
         self.show_laser_controls(laser, status["laser_on"])
@@ -898,12 +898,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 "Click: set this power. Hold for 1 s: save the current power here."
                 if in_range
                 else f"Above the highest power allowed ({laser['max_power_mw']:g} mW, laser_max_power_mw in "
-                "config/zapmap.yaml). Hold for 1 s to save the current power here."
+                "config/fiberquest.yaml). Hold for 1 s to save the current power here."
             )
 
     def show_connection(self, dot, connected, tooltip=""):
         """One dot of the Hardware group: green (connected), red (not connected)
-        or grey (zapmap has no link to this device, so it cannot tell)."""
+        or grey (FiberQuest has no link to this device, so it cannot tell)."""
         colors = theme.ACTIVE_THEME
         if connected is None:
             color = colors.text_dim

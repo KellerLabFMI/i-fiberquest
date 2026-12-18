@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from zapmap.engine.traces import Roi, number_rois
+from fiberquest.engine.traces import Roi, number_rois
 
 
 # --- stackID and names -------------------------------------------------------

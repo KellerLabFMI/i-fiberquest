@@ -1,7 +1,7 @@
 ---
 paths:
-  - "src/zapmap/engine/**"
-  - "src/zapmap/gui/**"
+  - "src/fiberquest/engine/**"
+  - "src/fiberquest/gui/**"
 ---
 
 # Timing and safety

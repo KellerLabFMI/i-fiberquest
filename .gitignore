@@ -222,11 +222,11 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# zapmap recordings and local stackID counter
+# FiberQuest recordings and local stackID counter
 data/
 
-# zapmap log files
+# FiberQuest log files
 logs/
 
-# zapmap fiber sets (belong to one rig)
+# FiberQuest fiber sets (belong to one rig)
 config/fiber_sets/

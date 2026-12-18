@@ -10,8 +10,8 @@ The window only collects what was changed. The main window applies it
 
 from PyQt6 import QtWidgets
 
-from zapmap.engine.daq import list_hardware_settings
-from zapmap.gui.settings_form import SettingsForm
+from fiberquest.engine.daq import list_hardware_settings
+from fiberquest.gui.settings_form import SettingsForm
 
 # Tabs with board settings: (group in daq.list_hardware_settings, tab title, note).
 HARDWARE_TABS = [
@@ -27,7 +27,7 @@ HARDWARE_TABS = [
         "The gate line is a digital output of the NI board, for example port0/line0. "
         "Leave it empty if the laser is not connected. The COM port is the one of the "
         "OBIS USB cable (Device Manager > Ports); close OBIS Connection, which would hold it. "
-        "The max power setting can only be changed in config/zapmap.yaml, while zapmap is closed. "
+        "The max power setting can only be changed in config/fiberquest.yaml, while FiberQuest is closed. "
         "Changing the port connects the laser again with the emission off.",
     ),
     (

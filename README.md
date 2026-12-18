@@ -1,4 +1,4 @@
-# zapmap
+# FiberQuest
 UI for multisite fiber photometry and opto stimulation acquisition
 
 ## Setup

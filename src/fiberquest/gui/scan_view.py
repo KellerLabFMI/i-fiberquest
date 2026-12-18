@@ -15,7 +15,7 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from zapmap.gui import theme
+from fiberquest.gui import theme
 
 
 class ScanView(QtWidgets.QWidget):

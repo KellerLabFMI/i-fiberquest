@@ -24,7 +24,7 @@ TRIGGER_MODES = ["internal", "external"]
 FRAME_TIMEOUT_S = 0.1
 
 # Messages go to the log file of the acquisition process (see engine/log.py).
-log = logging.getLogger("zapmap.camera")
+log = logging.getLogger("fiberquest.camera")
 
 
 @dataclass
@@ -478,7 +478,7 @@ class Prime95B(Camera):
     Tested on the rig (15 December 2026): live view with the internal trigger
     works. Not tested on the camera yet: recording to disk, and everything
     with the external trigger. If the camera misbehaves, run
-    `uv run python -m zapmap.engine.camera_check` on the rig.
+    `uv run python -m fiberquest.engine.camera_check` on the rig.
 
     The default settings are the ones used in Teledyne Beacon on the rig
     (15 December 2026): port 0, speed 1 (100 MHz), gain 1 (HDR, 16 bit),
@@ -906,7 +906,7 @@ class Prime95B(Camera):
             f"Frames received before this: {self._last_frame_count}. "
             f"No frame for {waited:.1f} s. Trigger mode: {self._trigger_mode}. "
             "If Teledyne Beacon or another camera program is open, close it. "
-            "Details are in the log file (logs/zapmap_engine.log)."
+            "Details are in the log file (logs/fiberquest_engine.log)."
         )
 
 

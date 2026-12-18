@@ -1,6 +1,6 @@
 import numpy as np
 
-from zapmap.engine.aligned import TrialStore, trial_dff
+from fiberquest.engine.aligned import TrialStore, trial_dff
 
 
 def make_store():

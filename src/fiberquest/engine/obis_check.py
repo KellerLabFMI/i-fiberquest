@@ -1,11 +1,11 @@
-"""Check the OBIS USB link on the rig before zapmap controls the laser.
+"""Check the OBIS USB link on the rig before FiberQuest controls the laser.
 
 Lists the COM ports, then sends only questions to the laser on the given port
 and prints its raw answers. Nothing is changed on the laser: no power, no
 emission, no mode. Close OBIS Connection first (it would hold the port).
 
-    uv run python -m zapmap.engine.obis_check            # list the COM ports
-    uv run python -m zapmap.engine.obis_check COM5       # ask the laser on COM5
+    uv run python -m fiberquest.engine.obis_check            # list the COM ports
+    uv run python -m fiberquest.engine.obis_check COM5       # ask the laser on COM5
 
 Send the printed text to whoever works on engine/laser.py: it shows whether
 the command table in ObisLaser.COMMANDS and the reading of the answers are right.
@@ -14,17 +14,17 @@ the command table in ObisLaser.COMMANDS and the reading of the answers are right
 import sys
 import time
 
-# Questions only. The first column is what the answer is used for in zapmap.
+# Questions only. The first column is what the answer is used for in FiberQuest.
 QUESTIONS = [
     ("identity (must contain OBIS)", "*IDN?"),
     ("emission (ON/OFF)", "SOUR:AM:STAT?"),
-    ("mode (zapmap accepts DIGITAL or DIGSO)", "SOUR:AM:SOUR?"),
+    ("mode (FiberQuest accepts DIGITAL or DIGSO)", "SOUR:AM:SOUR?"),
     ("power setting (W)", "SOUR:POW:LEV:IMM:AMPL?"),
     ("measured output power (W)", "SOUR:POW:LEV?"),
     ("highest power (W)", "SOUR:POW:LIM:HIGH?"),
     ("lowest power (W)", "SOUR:POW:LIM:LOW?"),
     ("nominal power (W)", "SOUR:POW:NOM?"),
-    ("interlock (zapmap reads ON as closed)", "SYST:LOCK?"),
+    ("interlock (FiberQuest reads ON as closed)", "SYST:LOCK?"),
     ("faults (hex word, 00000000 = none)", "SYST:FAUL?"),
     ("status bits", "SYST:STAT?"),
     ("auto-start (should be OFF)", "SYST:AUT?"),

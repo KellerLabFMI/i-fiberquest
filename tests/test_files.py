@@ -3,9 +3,9 @@ import configparser
 import numpy as np
 import pytest
 
-from zapmap.engine import files
-from zapmap.engine.camera import create_camera
-from zapmap.engine.traces import Roi
+from fiberquest.engine import files
+from fiberquest.engine.camera import create_camera
+from fiberquest.engine.traces import Roi
 
 
 def test_pid_round_trip(tmp_path):

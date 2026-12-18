@@ -1,7 +1,7 @@
 import pytest
 
-from zapmap.engine import fiber_sets
-from zapmap.engine.traces import Roi
+from fiberquest.engine import fiber_sets
+from fiberquest.engine.traces import Roi
 
 ROIS = [
     Roi("fiber1", 10, 20, 5, color="#ff0000", number=1),

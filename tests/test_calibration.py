@@ -3,13 +3,13 @@ import time
 import numpy as np
 import pytest
 
-from zapmap.engine import calibration, files
-from zapmap.engine.calibration import FiberScan, apply_affine, find_peak, fit_affine
-from zapmap.engine.camera import create_camera
-from zapmap.engine.config import Config
-from zapmap.engine.daq import create_board
-from zapmap.engine.recording import Recorder
-from zapmap.engine.traces import Roi
+from fiberquest.engine import calibration, files
+from fiberquest.engine.calibration import FiberScan, apply_affine, find_peak, fit_affine
+from fiberquest.engine.camera import create_camera
+from fiberquest.engine.config import Config
+from fiberquest.engine.daq import create_board
+from fiberquest.engine.recording import Recorder
+from fiberquest.engine.traces import Roi
 
 
 def test_find_peak_gives_the_centre_of_a_flat_blob():

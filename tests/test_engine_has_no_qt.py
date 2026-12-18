@@ -1,6 +1,6 @@
 import sys
 
-import zapmap.engine
+import fiberquest.engine
 
 
 def test_engine_does_not_import_qt():

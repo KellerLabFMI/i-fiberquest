@@ -1,9 +1,9 @@
 ---
 paths:
-  - "src/zapmap/engine/files*"
-  - "src/zapmap/engine/recording*"
-  - "src/zapmap/engine/daq*"
-  - "src/zapmap/engine/camera*"
+  - "src/fiberquest/engine/files*"
+  - "src/fiberquest/engine/recording*"
+  - "src/fiberquest/engine/daq*"
+  - "src/fiberquest/engine/camera*"
   - "tests/**"
 ---
 
@@ -56,6 +56,6 @@ Copy the exact layout from a lab example file before writing the writer.
 - `<name>_traces.csv`: raw mean of each ROI for every saved frame. Header `frame` then the ROI names. The frame column counts from 1 and is the position in the `.pid`.
 - The `.pii` also holds `trigger_mode` (`internal` or `external`) and `fiber_set` (name of the fiber set in use, with "(changed, not saved)" added if the ROIs differed from the saved set; empty if none).
 - The `.pii` has a section `[galvo_calibration]` when a fiber scan was done: `time`, `summary`, one line `fiber_<number> = <name>; x_v <volts>; y_v <volts>` (or `not found`) per ROI, and `volts_to_sensor` and `sensor_to_volts` (6 numbers each, a 2 x 3 matrix row by row) when the fit was possible.
-- Fiber sets (not recording files): one `<set name>.csv` per set in the fiber set folder (`fiber_set_folder` in `config/zapmap.yaml`, default `config/fiber_sets`), same format as `_rois.csv`. Saving replaces the file; no older versions are kept.
-- StackID: a local counter file for now. Its path and the save folder are in `config/zapmap.yaml` and can be changed from the app.
+- Fiber sets (not recording files): one `<set name>.csv` per set in the fiber set folder (`fiber_set_folder` in `config/fiberquest.yaml`, default `config/fiber_sets`), same format as `_rois.csv`. Saving replaces the file; no older versions are kept.
+- StackID: a local counter file for now. Its path and the save folder are in `config/fiberquest.yaml` and can be changed from the app.
 - `<name>_frames.csv` (Proposed): one line per saved frame. Header `frame,computer_time_s,camera_frame_number,camera_time_s`. `frame` is the position in the `.pid`. `camera_frame_number` is the camera's own count; a jump means the camera or its driver lost frames. `camera_time_s` is the start of exposure on the camera clock (Prime 95B frame metadata), empty if not reported. Camera timestamps are never written into the pixels.

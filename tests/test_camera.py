@@ -3,7 +3,7 @@ import time
 import numpy as np
 import pytest
 
-from zapmap.engine.camera import CAMERA_NAMES, TRIGGER_MODES, Setting, create_camera
+from fiberquest.engine.camera import CAMERA_NAMES, TRIGGER_MODES, Setting, create_camera
 
 
 def small_fast_camera():
@@ -184,7 +184,7 @@ class FakePyvcamCamera:
 
 
 def test_post_processing_is_switched_off_and_reported():
-    from zapmap.engine.camera import turn_off_post_processing
+    from fiberquest.engine.camera import turn_off_post_processing
 
     cam = FakePyvcamCamera()
     report, still_on = turn_off_post_processing(cam)
@@ -195,7 +195,7 @@ def test_post_processing_is_switched_off_and_reported():
 
 
 def test_post_processing_that_stays_on_is_named():
-    from zapmap.engine.camera import turn_off_post_processing
+    from fiberquest.engine.camera import turn_off_post_processing
 
     report, still_on = turn_off_post_processing(FakePyvcamCamera(stuck_feature="DENOISING"))
     assert still_on == ["DENOISING"]
@@ -217,7 +217,7 @@ class _FakeCooledCamera:
 
 
 def test_prime95b_cooling_settings():
-    from zapmap.engine.camera import Prime95B
+    from fiberquest.engine.camera import Prime95B
 
     camera = Prime95B()
     assert camera.get_setting("fan_speed") == "Medium"

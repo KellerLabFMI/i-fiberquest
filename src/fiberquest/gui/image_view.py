@@ -11,11 +11,11 @@ is therefore drawn centred on pixel image[20, 10].
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
-from zapmap.engine import fiber_sets
-from zapmap.engine.config import Config
-from zapmap.engine.traces import Roi, number_rois
-from zapmap.gui import theme
-from zapmap.gui.roi_list import RoiList
+from fiberquest.engine import fiber_sets
+from fiberquest.engine.config import Config
+from fiberquest.engine.traces import Roi, number_rois
+from fiberquest.gui import theme
+from fiberquest.gui.roi_list import RoiList
 
 DEFAULT_RADIUS = 20.0
 NO_FIBER_SET = "(none)"

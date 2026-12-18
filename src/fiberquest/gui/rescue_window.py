@@ -1,7 +1,7 @@
 """Small window shown when the main window disappeared during an experiment.
 
 The acquisition process starts this program by itself
-(python -m zapmap.gui.rescue_window <port>). The recording goes on to its
+(python -m fiberquest.gui.rescue_window <port>). The recording goes on to its
 planned end; this window shows the progress and has a Stop button, so the
 user always sees that something is running and can always stop it.
 """
@@ -11,8 +11,8 @@ import sys
 
 from PyQt6 import QtCore, QtWidgets
 
-from zapmap.engine.engine_process import KEY_VARIABLE, EngineLink, RemoteBoard, RemoteLaser, RemoteRecorder
-from zapmap.gui import theme
+from fiberquest.engine.engine_process import KEY_VARIABLE, EngineLink, RemoteBoard, RemoteLaser, RemoteRecorder
+from fiberquest.gui import theme
 
 POLL_INTERVAL_MS = 500
 
@@ -31,7 +31,7 @@ class RescueWindow(QtWidgets.QWidget):
         self.board = RemoteBoard(link)
         self.laser = RemoteLaser(link)
         self.finished = False
-        self.setWindowTitle("zapmap: recording continues")
+        self.setWindowTitle("FiberQuest: recording continues")
         # Stay above other windows, so it is not overlooked.
         self.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
 
@@ -137,7 +137,7 @@ class RescueWindow(QtWidgets.QWidget):
             self.show_finished(
                 "Recording finished",
                 f"{saved} frames were saved as {status['stack_name']}. "
-                "You can close this window and start zapmap again.",
+                "You can close this window and start FiberQuest again.",
             )
 
     def show_finished(self, state_text, explanation):

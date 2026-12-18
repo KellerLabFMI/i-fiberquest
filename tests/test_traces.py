@@ -1,6 +1,6 @@
 import numpy as np
 
-from zapmap.engine.traces import Roi, roi_means
+from fiberquest.engine.traces import Roi, roi_means
 
 
 def test_roi_means_on_known_frame():

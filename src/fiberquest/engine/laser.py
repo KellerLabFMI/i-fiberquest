@@ -7,7 +7,7 @@ The light pulses themselves are timed by the gate line of the NI board
 out at the set power only while the gate is high.
 
 Three lasers with the same methods:
-- NoLaser ("none"): zapmap has no USB link; only the gate is switched.
+- NoLaser ("none"): FiberQuest has no USB link; only the gate is switched.
 - SimulatedLaser: remembers what it was told, for work away from the rig.
 - ObisLaser: a real OBIS through a (virtual) COM port, with pyserial.
 
@@ -40,9 +40,9 @@ import logging
 import threading
 import time
 
-from zapmap.engine.daq import hardware_values
+from fiberquest.engine.daq import hardware_values
 
-log = logging.getLogger("zapmap.laser")
+log = logging.getLogger("fiberquest.laser")
 
 LASER_NAMES = ["none", "simulated", "obis"]
 LASER_LABELS = {"none": "No USB link", "simulated": "Simulated laser", "obis": "OBIS"}
@@ -170,7 +170,7 @@ class Laser:
         if power_mw > self.max_power_mw:
             raise ValueError(
                 f"{power_mw:g} mW is above the maximum of {self.max_power_mw:g} mW "
-                "(laser_max_power_mw in config/zapmap.yaml)."
+                "(laser_max_power_mw in config/fiberquest.yaml)."
             )
         with self._lock:
             self._need_connected()
@@ -306,7 +306,7 @@ class Laser:
         log.info("Laser connected: %s, mode %s, power setting %.3f mW",
                  self.identity, self.mode, self.power_setpoint_mw)
         if self.auto_start:
-            log.warning("The laser has auto-start ON: it emits at power-up without zapmap")
+            log.warning("The laser has auto-start ON: it emits at power-up without FiberQuest")
 
     def _read_state(self):
         self.emission_on = self._hw_emission()
@@ -395,10 +395,10 @@ class NoLaser(Laser):
 
     def set_emission(self, on):
         if on:
-            raise RuntimeError("zapmap has no USB link to the laser (Hardware group: OBIS).")
+            raise RuntimeError("FiberQuest has no USB link to the laser (Hardware group: OBIS).")
 
     def set_power_mw(self, power_mw):
-        raise RuntimeError("zapmap has no USB link to the laser (Hardware group: OBIS).")
+        raise RuntimeError("FiberQuest has no USB link to the laser (Hardware group: OBIS).")
 
     def gate_allowed(self):
         return ""
@@ -486,9 +486,9 @@ class ObisLaser(Laser):
     a refused command with "ERR-<number>". Powers are in watts.
 
     Checked against the OBIS LX/LS Operator's Manual (chapter 9). Not yet seen
-    on the rig: what SYST:LOCK? answers on a laser without OBIS Remote (zapmap
+    on the rig: what SYST:LOCK? answers on a laser without OBIS Remote (FiberQuest
     reads ON as "interlock closed") and which mode name the laser reports.
-    `python -m zapmap.engine.obis_check COM5` prints the raw answers.
+    `python -m fiberquest.engine.obis_check COM5` prints the raw answers.
     """
 
     name = "obis"

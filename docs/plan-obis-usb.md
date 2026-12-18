@@ -4,7 +4,7 @@ Status: draft for review, 18 December 2026.
 
 ## Goal
 
-zapmap connects to the Coherent OBIS LX 473 nm over its USB cable (a virtual
+FiberQuest connects to the Coherent OBIS LX 473 nm over its USB cable (a virtual
 COM port), shows a real connection status in the Hardware group, reads and
 sets the laser power, and switches the laser emission on and off. The timing
 stays with the TTL gate from the NI board (USB-6321, port0 line): USB is slow
@@ -22,7 +22,7 @@ comes out at the set power only while the gate input is high.
   the window disappears the board is made safe.
 - `gui/main_window.py`: Hardware group with a grey OBIS dot; Laser group with
   the gate toggle and Park.
-- Config: block `hardware` in `config/zapmap.yaml`, settings defined in
+- Config: block `hardware` in `config/fiberquest.yaml`, settings defined in
   `daq.HARDWARE_DEFAULTS` and shown by `list_hardware_settings(group=...)`.
 
 ## Design
@@ -83,9 +83,9 @@ the window shows it.
 
 ### 3. Mode and blanking are checked, not changed
 
-On open zapmap reads the mode. If it is not external digital, `mode_ok` is
+On open FiberQuest reads the mode. If it is not external digital, `mode_ok` is
 false, the Hardware note says so, and `set_emission(True)` is refused with
-"The OBIS is in <mode> mode; set it to Digital in OBIS Connection". zapmap
+"The OBIS is in <mode> mode; set it to Digital in OBIS Connection". FiberQuest
 does not change the mode itself, because the gate timing relies on it and a
 wrong mode would put out continuous light. (Alternative: set it on open with
 `SOUR:AM:EXT DIG`. See question B.)
@@ -146,7 +146,7 @@ and settings code keep working; `laser.py` reads the ones it needs.
 
 ### 8. Check script for the rig
 
-`src/zapmap/engine/obis_check.py` (`python -m zapmap.engine.obis_check COM5`): lists the COM ports with their descriptions, then on
+`src/fiberquest/engine/obis_check.py` (`python -m fiberquest.engine.obis_check COM5`): lists the COM ports with their descriptions, then on
 the given port sends only queries (identity, mode, power, limits, interlock,
 faults) and prints the raw answers. Nothing is changed on the laser. Leonardo
 runs it once to confirm the command table before the app talks to the laser.
@@ -204,7 +204,7 @@ C. Starting value of `laser_max_power_mw` (proposed 1 mW until set on
    gives "port in use (is OBIS Connection open?)".
 9. Identity from `*IDN?` only. Mode and limits read once at open.
 10. `laser_max_power_mw` is the laser setpoint, not the power at the fiber tip.
-11. The max is edited in the file while zapmap is closed (the app writes the
+11. The max is edited in the file while FiberQuest is closed (the app writes the
     config from memory); noted in the file header.
 
 ## Changes after code review 2 and the OBIS manual (18 December 2026)

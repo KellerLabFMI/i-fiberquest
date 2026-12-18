@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from zapmap.engine.config import Config, load_config, save_config
+from fiberquest.engine.config import Config, load_config, save_config
 
 
 def test_missing_file_gives_defaults(tmp_path):
@@ -19,7 +19,7 @@ def test_default_file_loads():
 
 
 def test_save_then_load(tmp_path):
-    path = tmp_path / "sub" / "zapmap.yaml"
+    path = tmp_path / "sub" / "fiberquest.yaml"
     config = Config(
         save_folder=str(tmp_path / "movies"),
         stack_id_file=str(tmp_path / "id" / "stackid.txt"),
@@ -32,9 +32,9 @@ def test_save_then_load(tmp_path):
 
 
 def test_power_presets_are_kept_and_bad_ones_take_the_default(tmp_path):
-    from zapmap.engine.config import DEFAULT_POWER_PRESETS_MW, load_config, save_config
+    from fiberquest.engine.config import DEFAULT_POWER_PRESETS_MW, load_config, save_config
 
-    path = tmp_path / "zapmap.yaml"
+    path = tmp_path / "fiberquest.yaml"
     config = load_config(path)
     assert config.laser_power_presets_mw == DEFAULT_POWER_PRESETS_MW
     config.laser_power_presets_mw[3] = 0.35

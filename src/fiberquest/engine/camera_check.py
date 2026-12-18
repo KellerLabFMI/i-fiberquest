@@ -1,13 +1,13 @@
 """Step by step check of the Prime 95B, to find which setting stops the acquisition.
 
-Run on the rig, with Teledyne Beacon and zapmap closed:
+Run on the rig, with Teledyne Beacon and FiberQuest closed:
 
-    uv run python -m zapmap.engine.camera_check
+    uv run python -m fiberquest.engine.camera_check
 
 It prints what the camera reports about itself, then starts a short live
 acquisition several times. The first try uses the camera exactly as it opens;
-each next try adds one more of the settings zapmap uses. The first try that
-fails shows which setting is the problem. The last try runs the zapmap camera
+each next try adds one more of the settings FiberQuest uses. The first try that
+fails shows which setting is the problem. The last try runs the FiberQuest camera
 code itself. Everything is also written to logs/camera_check.txt; send that file.
 """
 
@@ -15,8 +15,8 @@ import threading
 import time
 import traceback
 
-from zapmap.engine.camera import Prime95B, turn_off_post_processing
-from zapmap.engine.log import LOG_FOLDER
+from fiberquest.engine.camera import Prime95B, turn_off_post_processing
+from fiberquest.engine.log import LOG_FOLDER
 
 FRAMES_WANTED = 20
 WAIT_S = 3.0
@@ -69,7 +69,7 @@ def try_live(
         if after_start is not None:
             say(f"    asked right after the start: {after_start()}")
         if read_in_other_thread:
-            # Like zapmap: the start happens in one thread and the reading in another.
+            # Like FiberQuest: the start happens in one thread and the reading in another.
             thread = threading.Thread(target=read_frames)
             thread.start()
             thread.join()
@@ -108,7 +108,7 @@ def main():
         cam = next(PyvcamCamera.detect_camera())
         cam.open()
     except Exception:
-        say("Could not open the camera. Is Beacon or zapmap still open?\n" + traceback.format_exc())
+        say("Could not open the camera. Is Beacon or FiberQuest still open?\n" + traceback.format_exc())
         pvc.uninit_pvcam()
         return
 
@@ -148,8 +148,8 @@ def main():
 
         defaults = {setting.name: setting.value for setting in Prime95B().list_settings()}
 
-        # Cooling as zapmap sets it: fan by its number, setpoint in degrees C.
-        say("Cooling: setting the zapmap defaults and reading them back")
+        # Cooling as FiberQuest sets it: fan by its number, setpoint in degrees C.
+        say("Cooling: setting the FiberQuest defaults and reading them back")
 
         def set_fan():
             cam.fan_speed = Prime95B.FAN_SPEEDS[defaults["fan_speed"]]
@@ -242,7 +242,7 @@ def main():
         )
         # This try is expected to FAIL: on the rig (15 Dec 2026) asking the camera
         # for its readout time right after the start stopped the acquisition.
-        # zapmap did that at first; it no longer does.
+        # FiberQuest did that at first; it no longer does.
         label = "10b. asking the readout time right after the start (expected to fail)"
         results.append(
             (label, try_live(cam, label, after_start=lambda: cam.readout_time, **exposure))
@@ -251,8 +251,8 @@ def main():
         cam.close()
         pvc.uninit_pvcam()
 
-    # Last: the zapmap camera code itself, as the app uses it.
-    say("--- 11. the zapmap camera code")
+    # Last: the FiberQuest camera code itself, as the app uses it.
+    say("--- 11. the FiberQuest camera code")
     n_frames = 0
     camera = Prime95B()
     try:
@@ -271,7 +271,7 @@ def main():
             camera.close()
         except Exception as error:
             say(f"    close failed: {error}")
-    results.append(("11. the zapmap camera code", n_frames > 0))
+    results.append(("11. the FiberQuest camera code", n_frames > 0))
 
     say()
     say("Summary")

@@ -46,12 +46,12 @@ import threading
 import time
 from multiprocessing.connection import Client, Listener
 
-from zapmap.engine.calibration import FiberScan
-from zapmap.engine.camera import create_camera
-from zapmap.engine.daq import create_board, emergency_gate_off
-from zapmap.engine.laser import create_laser, emergency_off
-from zapmap.engine.log import start_log_file
-from zapmap.engine.recording import Recorder, free_disk_gb
+from fiberquest.engine.calibration import FiberScan
+from fiberquest.engine.camera import create_camera
+from fiberquest.engine.daq import create_board, emergency_gate_off
+from fiberquest.engine.laser import create_laser, emergency_off
+from fiberquest.engine.log import start_log_file
+from fiberquest.engine.recording import Recorder, free_disk_gb
 
 # How long the window waits for an answer before it reports a problem.
 ANSWER_TIMEOUT_S = 30.0
@@ -60,7 +60,7 @@ RESCUE_WINDOW_TIMEOUT_S = 30.0
 # If the rescue window itself disappears, it is started again, at most this often.
 MAX_RESCUE_WINDOWS = 5
 # The connection is protected by a random key, handed over in this environment variable.
-KEY_VARIABLE = "ZAPMAP_ENGINE_KEY"
+KEY_VARIABLE = "FIBERQUEST_ENGINE_KEY"
 
 
 # --- the window side -----------------------------------------------------------
@@ -119,7 +119,7 @@ class EngineProcess:
         environment = dict(os.environ)
         environment[KEY_VARIABLE] = key.hex()
         self._process = subprocess.Popen(
-            [sys.executable, "-m", "zapmap.engine.engine_process"],
+            [sys.executable, "-m", "fiberquest.engine.engine_process"],
             stdout=subprocess.PIPE,
             env=environment,
         )

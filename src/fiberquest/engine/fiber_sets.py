@@ -15,7 +15,7 @@ Later the laser aim of each fiber will be computed from the centre of its ROI
 
 from pathlib import Path
 
-from zapmap.engine.files import load_rois, save_rois
+from fiberquest.engine.files import load_rois, save_rois
 
 _FORBIDDEN_CHARACTERS = '\\/:*?"<>|'
 

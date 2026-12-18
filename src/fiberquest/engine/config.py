@@ -1,6 +1,6 @@
 """Program settings, read from and written to a YAML text file.
 
-The default file is config/zapmap.yaml in the repository root.
+The default file is config/fiberquest.yaml in the repository root.
 """
 
 from dataclasses import dataclass, field
@@ -8,14 +8,14 @@ from pathlib import Path
 
 import yaml
 
-# .../zapmap/src/zapmap/engine/config.py -> .../zapmap
+# <repo>/src/fiberquest/engine/config.py -> <repo>
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / "zapmap.yaml"
+DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / "fiberquest.yaml"
 
 DEFAULT_POWER_PRESETS_MW = [1.0, 2.5, 5.0, 25.0]
 
 _FILE_HEADER = """\
-# zapmap settings. Plain text; edit by hand or from the app.
+# FiberQuest settings. Plain text; edit by hand or from the app.
 # Relative paths are taken from the repository root.
 #
 # save_folder:    where recordings are written
@@ -29,8 +29,8 @@ _FILE_HEADER = """\
 # hardware:       NI board, galvo mirrors, laser gate and laser USB link
 #                 (see engine/daq.py and engine/laser.py); only values that
 #                 differ from the defaults need to be here.
-#                 laser_max_power_mw: highest laser power setting zapmap may
-#                 send. Edit it only while zapmap is closed: the app writes
+#                 laser_max_power_mw: highest laser power setting FiberQuest may
+#                 send. Edit it only while FiberQuest is closed: the app writes
 #                 this file from what it holds in memory.
 """
 

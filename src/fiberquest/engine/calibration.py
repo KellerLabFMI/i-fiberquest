@@ -29,7 +29,7 @@ from datetime import datetime
 
 import numpy as np
 
-log = logging.getLogger("zapmap.calibration")
+log = logging.getLogger("fiberquest.calibration")
 
 # A fiber counts as found if its blob stands out from the rest of its map by
 # at least this many times the scatter of the map.
@@ -195,7 +195,7 @@ class FiberScan:
             }
             self._result = None
         self._thread = threading.Thread(
-            target=self._run, args=(board, list(rois), x_values, y_values), name="zapmap-fiber-scan"
+            target=self._run, args=(board, list(rois), x_values, y_values), name="fiberquest-fiber-scan"
         )
         self._thread.start()
 

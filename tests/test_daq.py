@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from zapmap.engine.daq import Board, SimulatedBoard, create_board, hardware_values, list_hardware_settings
-from zapmap.engine.waveforms import WAVEFORM_KINDS, make_waveform
+from fiberquest.engine.daq import Board, SimulatedBoard, create_board, hardware_values, list_hardware_settings
+from fiberquest.engine.waveforms import WAVEFORM_KINDS, make_waveform
 
 
 def open_board(**hardware):

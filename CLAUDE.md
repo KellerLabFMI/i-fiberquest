@@ -1,4 +1,4 @@
-# zapmap
+# FiberQuest
 
 Acquisition software for the multisite fiber photometry setup with optogenetic stimulation (MAP).
 It records the fiber bundle with a camera, records aux signals with an NI board, aims a 473 nm laser at one fiber at a time with galvos, and shows live traces.
@@ -17,10 +17,10 @@ The full specification is in `docs/specification.md`. Read the relevant section 
 
 ## Architecture
 
-- `src/zapmap/engine/`: plain Python, **no Qt imports**. Must work from a script without the GUI.
+- `src/fiberquest/engine/`: plain Python, **no Qt imports**. Must work from a script without the GUI.
   Modules: `camera`, `daq`, `laser`, `protocol`, `calibration`, `recording`, `traces`, `files`.
   `daq` holds the board for the galvo mirrors and the laser gate; `waveforms` the standard galvo waveforms.
-- `src/zapmap/gui/`: PyQt6 + pyqtgraph. Only shows engine data and sends commands to the engine.
+- `src/fiberquest/gui/`: PyQt6 + pyqtgraph. Only shows engine data and sends commands to the engine.
 - Every device (camera, board, laser) has one common interface plus a simulated version, so the code runs and is tested away from the rig.
 - The camera settings form is built from the settings list the camera module reports. A new camera needs no GUI change.
 - All settings live in text configuration files.

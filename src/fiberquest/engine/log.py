@@ -1,4 +1,4 @@
-"""Log file of the acquisition process: logs/zapmap_engine.log in the repository.
+"""Log file of the acquisition process: logs/fiberquest_engine.log in the repository.
 
 Errors with their full details, and the camera settings at every start, are
 written here, so a problem on the rig can be sent to someone who was not there.
@@ -9,16 +9,16 @@ three old ones are kept.
 import logging
 from logging.handlers import RotatingFileHandler
 
-from zapmap.engine.config import REPO_ROOT
+from fiberquest.engine.config import REPO_ROOT
 
 LOG_FOLDER = REPO_ROOT / "logs"
-LOG_FILE = LOG_FOLDER / "zapmap_engine.log"
+LOG_FILE = LOG_FOLDER / "fiberquest_engine.log"
 
 
 def start_log_file(path=None):
-    """Send all "zapmap" log messages to the log file. Returns the logger."""
+    """Send all "fiberquest" log messages to the log file. Returns the logger."""
     path = LOG_FILE if path is None else path
-    logger = logging.getLogger("zapmap")
+    logger = logging.getLogger("fiberquest")
     logger.setLevel(logging.INFO)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

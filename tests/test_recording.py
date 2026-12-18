@@ -5,11 +5,11 @@ import time
 import numpy as np
 import pytest
 
-from zapmap.engine import files, recording
-from zapmap.engine.camera import create_camera
-from zapmap.engine.config import Config
-from zapmap.engine.recording import Recorder
-from zapmap.engine.traces import Roi
+from fiberquest.engine import files, recording
+from fiberquest.engine.camera import create_camera
+from fiberquest.engine.config import Config
+from fiberquest.engine.recording import Recorder
+from fiberquest.engine.traces import Roi
 
 ROIS = [Roi("a", 30, 30, 10), Roi("b", 60, 40, 10), Roi("bg", 5, 5, 3, is_background=True)]
 
@@ -79,7 +79,7 @@ def test_recording_makes_all_files(recorder, tmp_path):
     assert lines[-1].split(",")[0] == str(n_frames)
     # The saved trace is the ROI mean of the saved frame.
     first_values = [float(text) for text in lines[1].split(",")[1:]]
-    from zapmap.engine.traces import roi_means
+    from fiberquest.engine.traces import roi_means
 
     assert np.allclose(first_values, roi_means(movie[0], ROIS), atol=0.001)
 

@@ -3,12 +3,12 @@
 Use from a script:
 
     import time
-    from zapmap.engine.camera import create_camera
-    from zapmap.engine.config import load_config
-    from zapmap.engine.recording import Recorder
-    from zapmap.engine.traces import Roi
+    from fiberquest.engine.camera import create_camera
+    from fiberquest.engine.config import load_config
+    from fiberquest.engine.recording import Recorder
+    from fiberquest.engine.traces import Roi
 
-    config = load_config()                  # reads config/zapmap.yaml
+    config = load_config()                  # reads config/fiberquest.yaml
     camera = create_camera(config.default_camera)
     camera.open()
     camera.set_setting("frame_rate_hz", 50)
@@ -49,10 +49,10 @@ from pathlib import Path
 
 import numpy as np
 
-from zapmap.engine import files
-from zapmap.engine.traces import number_rois, roi_means
+from fiberquest.engine import files
+from fiberquest.engine.traces import number_rois, roi_means
 
-log = logging.getLogger("zapmap.recording")
+log = logging.getLogger("fiberquest.recording")
 
 # Refuse to start a recording with less free disk space than this.
 MIN_FREE_DISK_GB = 5.0
@@ -274,7 +274,7 @@ class Recorder:
                 pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode, fiber_set,
                 pii_sections,
             ),
-            name="zapmap-writer",
+            name="fiberquest-writer",
         )
         self._recording = True
         self._writer_thread.start()
@@ -302,7 +302,7 @@ class Recorder:
         self._stop_event.clear()
         self._running = True
         self._acquisition_thread = threading.Thread(
-            target=self._acquisition_loop, name="zapmap-acquisition"
+            target=self._acquisition_loop, name="fiberquest-acquisition"
         )
         self._acquisition_thread.start()
 

@@ -27,10 +27,10 @@ import time
 
 import numpy as np
 
-from zapmap.engine.camera import Setting
-from zapmap.engine.waveforms import make_waveform
+from fiberquest.engine.camera import Setting
+from fiberquest.engine.waveforms import make_waveform
 
-log = logging.getLogger("zapmap.daq")
+log = logging.getLogger("fiberquest.daq")
 
 BOARD_NAMES = ["simulated", "ni"]
 BOARD_LABELS = {"simulated": "Simulated board", "ni": "NI board"}
@@ -53,7 +53,7 @@ HARDWARE_DEFAULTS = {
     "laser": "none",
     "laser_port": "",
     # Highest power setting of the laser, in mW (the setting, not the power at
-    # the fiber tip). Only changed by editing config/zapmap.yaml.
+    # the fiber tip). Only changed by editing config/fiberquest.yaml.
     "laser_max_power_mw": 75.0,
     # Fiber scan (engine/calibration.py)
     "scan_centre_x_v": 0.0,
@@ -117,7 +117,7 @@ def list_hardware_settings(values=None, group=None):
         Setting("laser_port", "OBIS COM port (for example COM5)", "string", v["laser_port"]),
         Setting(
             "laser_max_power_mw",
-            "Max power setting (edit config/zapmap.yaml)",
+            "Max power setting (edit config/fiberquest.yaml)",
             "float",
             v["laser_max_power_mw"],
             unit="mW",

@@ -20,11 +20,11 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
 
     from PyQt6 import QtWidgets
 
-    from zapmap.engine.engine_process import EngineProcess
-    from zapmap.engine.config import Config
-    from zapmap.engine.traces import Roi
-    from zapmap.gui.main_window import MainWindow
-    from zapmap.gui.theme import apply_theme
+    from fiberquest.engine.engine_process import EngineProcess
+    from fiberquest.engine.config import Config
+    from fiberquest.engine.traces import Roi
+    from fiberquest.gui.main_window import MainWindow
+    from fiberquest.gui.theme import apply_theme
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     apply_theme(app)

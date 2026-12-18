@@ -2,9 +2,9 @@
 
 import pytest
 
-from zapmap.engine import laser as laser_module
-from zapmap.engine.daq import create_board
-from zapmap.engine.laser import NoLaser, ObisLaser, SimulatedLaser, create_laser
+from fiberquest.engine import laser as laser_module
+from fiberquest.engine.daq import create_board
+from fiberquest.engine.laser import NoLaser, ObisLaser, SimulatedLaser, create_laser
 
 
 def open_simulated(max_power_mw=5.0, **sim):
@@ -243,7 +243,7 @@ def test_emergency_off_without_the_acquisition_process(fake_serial):
     assert "switched off" in message
     assert fake_serial.last.state["SOUR:AM:STAT"] == "OFF"
     assert laser_module.emergency_off({"laser": "none"}) == ""
-    from zapmap.engine.daq import emergency_gate_off
+    from fiberquest.engine.daq import emergency_gate_off
 
     assert emergency_gate_off({"board": "simulated", "laser_gate_line": "port0/line0"}) == ""
 

@@ -4,10 +4,10 @@ import time
 
 import pytest
 
-from zapmap.engine import files
-from zapmap.engine.config import Config
-from zapmap.engine.engine_process import EngineProcess
-from zapmap.engine.traces import Roi
+from fiberquest.engine import files
+from fiberquest.engine.config import Config
+from fiberquest.engine.engine_process import EngineProcess
+from fiberquest.engine.traces import Roi
 
 ROIS = [Roi("a", 30, 30, 10), Roi("b", 60, 40, 10)]
 
@@ -97,9 +97,9 @@ def test_closing_the_window_side_closes_the_files(engine, tmp_path):
 # after 1 second (about 100 frames) without any clean-up.
 DYING_WINDOW = """
 import os, sys, time
-from zapmap.engine.config import Config
-from zapmap.engine.engine_process import EngineProcess
-from zapmap.engine.traces import Roi
+from fiberquest.engine.config import Config
+from fiberquest.engine.engine_process import EngineProcess
+from fiberquest.engine.traces import Roi
 folder = sys.argv[1]
 engine = EngineProcess("simulated", Config(save_folder=folder, stack_id_file=folder + "/id.txt"),
                        rescue_window_module=sys.argv[2] or None)
@@ -113,7 +113,7 @@ os._exit(1)
 # Stands in for the rescue window: connects, waits for the end, closes the engine.
 RESCUE_STUB = """
 import os, sys, time
-from zapmap.engine.engine_process import KEY_VARIABLE, EngineLink, RemoteRecorder
+from fiberquest.engine.engine_process import KEY_VARIABLE, EngineLink, RemoteRecorder
 link = EngineLink(int(sys.argv[1]), bytes.fromhex(os.environ[KEY_VARIABLE]))
 recorder = RemoteRecorder(link)
 while recorder.status()["recording"]:

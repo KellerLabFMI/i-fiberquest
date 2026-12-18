@@ -8,9 +8,9 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
-from zapmap.gui import theme
-from zapmap.gui.bottom_widgets import BOTTOM_WIDGET_TYPES
-from zapmap.gui.roi_list import RoiList
+from fiberquest.gui import theme
+from fiberquest.gui.bottom_widgets import BOTTOM_WIDGET_TYPES
+from fiberquest.gui.roi_list import RoiList
 
 # How many samples are kept. The number shown is chosen in the right panel.
 BUFFER_LENGTH = 20000

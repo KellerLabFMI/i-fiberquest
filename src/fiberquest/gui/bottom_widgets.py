@@ -20,9 +20,9 @@ the values are kept in the configuration file under online_analysis.
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
-from zapmap.engine.aligned import TrialStore, trial_dff
-from zapmap.engine.camera import Setting
-from zapmap.gui import theme
+from fiberquest.engine.aligned import TrialStore, trial_dff
+from fiberquest.engine.camera import Setting
+from fiberquest.gui import theme
 
 
 class OnlineAnalysisPanel(QtWidgets.QWidget):

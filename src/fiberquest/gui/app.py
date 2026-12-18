@@ -1,13 +1,13 @@
-"""Start the zapmap window: `uv run zapmap` or `uv run python -m zapmap.gui.app`."""
+"""Start the FiberQuest window: `uv run fiberquest` or `uv run python -m fiberquest.gui.app`."""
 
 import sys
 
 from PyQt6 import QtWidgets
 
-from zapmap.engine.engine_process import EngineProcess
-from zapmap.engine.config import load_config
-from zapmap.gui.main_window import RESCUE_WINDOW_MODULE, MainWindow
-from zapmap.gui.theme import apply_theme
+from fiberquest.engine.engine_process import EngineProcess
+from fiberquest.engine.config import load_config
+from fiberquest.gui.main_window import RESCUE_WINDOW_MODULE, MainWindow
+from fiberquest.gui.theme import apply_theme
 
 
 def start_engine(config):
