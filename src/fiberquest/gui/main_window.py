@@ -52,7 +52,6 @@ POWER_SLIDER_STEPS = 200
 LASER_USB_SETTINGS = ("laser", "laser_port", "laser_max_power_mw")
 
 
-NO_STIMULATION = "No stimulation"
 
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, config, engine, camera_name):
@@ -93,7 +92,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image_view.rois_changed.connect(self.on_rois_changed)
         self.scan_view.scan_finished.connect(self.on_scan_finished)
         self.image_view.scan_lock_released.connect(self.on_scan_lock_released)
-        self.protocol_view.protocols_changed.connect(self.refresh_protocol_combo)
+        self.protocol_view.experiment_changed.connect(self.on_protocol_chosen)
         # A color picked in trace mode goes to the image view, which owns the ROIs.
         self.trace_view.roi_color_picked.connect(self.image_view.set_roi_color)
         self.image_view.roi_colors_changed.connect(self.on_roi_colors_changed)
@@ -117,7 +116,7 @@ class MainWindow(QtWidgets.QMainWindow):
             )
         self.update_camera_offset()
         self.apply_recipe()
-        self.refresh_protocol_combo()
+        self.on_protocol_chosen()
 
         # Show the fiber set used last, so a shift of the fibers is seen at once.
         if config.fiber_set in fiber_sets.list_fiber_sets(config.fiber_set_folder):
@@ -157,12 +156,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.experiment_button.clicked.connect(self.toggle_experiment)
         self.button_looks = {}  # button -> what it shows now, to redraw only on a change
 
-        # What the experiment does: only record, or run a saved protocol.
-        self.protocol_combo = QtWidgets.QComboBox()
-        self.protocol_combo.setToolTip(
-            "The stimulation protocol of the experiment. Protocols are written in the Protocol view."
+        # What the experiment does and how long it is: display only. It is
+        # chosen in Experiment setup.
+        self.protocol_label = QtWidgets.QLabel()
+        self.protocol_label.setToolTip(
+            "What the Experiment button runs. Choose it in Experiment setup."
         )
-        self.protocol_combo.activated.connect(self.on_protocol_chosen)
         self.trial_label = QtWidgets.QLabel()
         self.trial_label.setWordWrap(True)
         self.trial_label.setVisible(False)
@@ -170,9 +169,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # How long the chosen experiment is and at what time it ends.
         self.duration_label = QtWidgets.QLabel()
         self.duration_label.setToolTip(
-            "Length of the experiment and the time of day it ends. The length of "
-            "'No stimulation' is set in Experiment setup."
+            "Length of the experiment and the time of day it ends. A protocol's length "
+            "is known exactly at the start, when its post times are drawn."
         )
+        experiment_form = QtWidgets.QFormLayout()
+        experiment_form.addRow("Protocol", self.protocol_label)
+        experiment_form.addRow("Duration", self.duration_label)
         # A line between the Live part and the Experiment part.
         divider = QtWidgets.QFrame()
         divider.setFrameShape(QtWidgets.QFrame.Shape.HLine)
@@ -185,17 +187,8 @@ class MainWindow(QtWidgets.QMainWindow):
         live_row.addWidget(self.full_frame_button)
         acquisition_layout.addLayout(live_row)
         acquisition_layout.addWidget(divider)
-        acquisition_layout.addWidget(self.protocol_combo)
+        acquisition_layout.addLayout(experiment_form)
         acquisition_layout.addWidget(self.experiment_button)
-        acquisition_layout.addWidget(self.duration_label)
-        # How every experiment is recorded (Settings > Experiment acquisition).
-        self.recipe_label = QtWidgets.QLabel()
-        self.recipe_label.setObjectName("dimLabel")
-        self.recipe_label.setToolTip(
-            "The experiment recipe: frame rate, exposure, rows x columns. "
-            "Change it in Settings > Experiment acquisition."
-        )
-        acquisition_layout.addWidget(self.recipe_label)
         acquisition_layout.addWidget(self.trial_label)
 
         # Laser: emission, gate and park on one row, always in reach. Emission
@@ -500,7 +493,6 @@ class MainWindow(QtWidgets.QMainWindow):
             limits = {s.name: s.maximum for s in self.camera.list_settings()}
             values["roi_width"] = limits["roi_width"]
             values["roi_height"] = limits["roi_height"]
-        self.recipe_label.setText(self.recipe.summary())
         read_only = {s.name for s in self.camera.list_settings() if s.read_only}
         changed = {
             name: value
@@ -608,7 +600,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 setattr(self.config, name, value)
             self.image_view.set_fiber_set_folder(self.config.fiber_set_folder)
             self.protocol_view.set_folder(self.config.protocol_folder)
-            self.refresh_protocol_combo()
+            self.on_protocol_chosen()
             self.save_settings()
         if changes["camera"]:
             self.apply_camera_settings(changes["camera"])
@@ -841,38 +833,29 @@ class MainWindow(QtWidgets.QMainWindow):
     # ----- protocol of the experiment -----
 
     def chosen_protocol(self):
-        """Name of the protocol the experiment will run, "" for no stimulation."""
-        return self.protocol_combo.currentData() or ""
+        """Name of the protocol the experiment will run, "" for no stimulation.
 
-    def refresh_protocol_combo(self, *_):
-        """Fill the dropdown with the saved protocols. The choice is kept if it still exists."""
-        chosen = self.chosen_protocol()
-        self.protocol_combo.blockSignals(True)
-        self.protocol_combo.clear()
-        self.protocol_combo.addItem(NO_STIMULATION, "")
-        for name in protocols.list_protocols(self.config.protocol_folder):
-            self.protocol_combo.addItem(name, name)
-        self.protocol_combo.setCurrentIndex(max(self.protocol_combo.findData(chosen), 0))
-        self.protocol_combo.blockSignals(False)
-        self.on_protocol_chosen()
+        It is the one shown in Experiment setup.
+        """
+        view = self.protocol_view
+        return "" if view.no_stimulation else (view.protocol_name or view.experiment_name())
 
     def on_protocol_chosen(self, *_):
-        """Work out how long the chosen experiment is."""
-        if not hasattr(self, "protocol_combo") or not hasattr(self, "recipe"):
+        """Show what the experiment will run and work out how long it is."""
+        if not hasattr(self, "protocol_label") or not hasattr(self, "recipe"):
             return  # the window is still being built
-        name = self.chosen_protocol()
+        view = self.protocol_view
         frame_ms = self.recipe.frame_ms
-        self.expected_frames = protocols.to_frames(self.config.no_stimulation_ms, frame_ms)
-        if name:
-            try:
-                protocol = protocols.load_protocol(self.config.protocol_folder, name)
-                # The real length is known at the start, when the post times are drawn.
-                self.expected_frames = protocols.expected_frames(protocol, frame_ms)
-            except (OSError, ValueError):
-                self.expected_frames = 0
+        if view.no_stimulation:
+            self.expected_frames = protocols.to_frames(self.config.no_stimulation_ms, frame_ms)
+        else:
+            # As shown in Experiment setup, also before it is saved. The real length
+            # is known at the start, when the post times are drawn.
+            self.expected_frames = protocols.expected_frames(view.read_protocol(), frame_ms)
+        self.protocol_label.setText(view.experiment_name())
         self.experiment_button.setToolTip(
-            f"Record and run the protocol '{name}'" if name
-            else "Record without stimulation (length: see Experiment setup)"
+            f"Record with the experiment recipe ({self.recipe.summary()}). "
+            "Change the recipe in Settings > Experiment acquisition."
         )
         self.update_duration_label()
 
@@ -891,10 +874,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 "Run 'Find fibers' again.",
             )
             return False
-        if self.protocol_view.protocol_name == name and self.protocol_view.modified:
+        if self.protocol_view.protocol_name != name or self.protocol_view.modified:
             QtWidgets.QMessageBox.warning(
                 self, "Experiment",
-                f"The protocol '{name}' has changes that are not saved. Save it first.",
+                "The protocol has changes that are not saved. Save it in Experiment setup first.",
             )
             return False
         rois = self.image_view.get_rois()
@@ -1013,18 +996,18 @@ class MainWindow(QtWidgets.QMainWindow):
     def update_duration_label(self):
         """How long the experiment is and at what time of day it ends."""
         if self.is_recording and self.experiment_end is not None:
-            frames, end, word = self.planned_frames, self.experiment_end, "ends"
+            frames, end, word = self.planned_frames, self.experiment_end, "ends at"
         else:
             frames = self.expected_frames
             end = datetime.now() + timedelta(seconds=frames / self.recipe.frame_rate_hz)
-            word = "would end"
+            word = "until"
         if not frames:
-            self.duration_label.setText("")
+            self.duration_label.setText("-")
             return
         seconds = frames / self.recipe.frame_rate_hz
         duration = f"{seconds:.1f} s" if seconds < 120 else f"{seconds / 60:.1f} min"
         about = "about " if self.chosen_protocol() and not self.is_recording else ""
-        self.duration_label.setText(f"{about}{duration}, {word} at {end:%H:%M}")
+        self.duration_label.setText(f"{about}{duration}, {word} {end:%H:%M}")
 
     # ----- polling -----
 
@@ -1092,11 +1075,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.laser_button.setEnabled(status["open"] and (status["has_laser_gate"] or laser_on))
         self.park_button.setEnabled(status["open"])
         laser = self.laser_status
-        notes = []
+        notes = []  # only what needs attention; the rest is a tooltip
+        gate_tip = "Open or close the laser gate (the line of the DAQ board)"
         if not status["open"]:
-            notes.append("The board is not connected.")
+            gate_tip = "The board is not connected."
         elif not status["has_laser_gate"]:
-            notes.append("No gate line set (Settings > Opto laser).")
+            gate_tip = "No gate line set (Settings > Opto laser)."
+        self.laser_button.setToolTip(gate_tip)
         if laser["connected"] and laser["gate_problem"]:
             notes.append(f"Gate stays closed: {laser['gate_problem']}")
         if laser["connected"] and laser["auto_start"]:
@@ -1247,7 +1232,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.show_trial(recording)
         for widget in (
             self.settings_button, self.camera_combo, self.board_combo, self.laser_combo,
-            self.protocol_combo, self.full_frame_button,
+            self.full_frame_button,
         ):
             widget.setEnabled(not recording)
 

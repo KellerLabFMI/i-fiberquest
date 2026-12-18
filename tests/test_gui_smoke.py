@@ -44,10 +44,16 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
 
         # "No stimulation" is 5 minutes long unless changed; its length is set in
         # Experiment setup and shown in the left panel with the time it would end.
-        assert window.duration_label.text().startswith("5.0 min, would end at ")
-        assert window.protocol_view.no_stimulation
-        window.protocol_view.length_spin.setValue(800)
-        assert window.duration_label.text().startswith("0.8 s, would end at ")
+        assert window.protocol_label.text() == "No stimulation"
+        assert window.duration_label.text().startswith("5.0 min, until ")
+        view = window.protocol_view
+        assert view.no_stimulation
+        assert (view.length_spin.value(), view.length_unit.currentText()) == (5, "min")
+        view.length_unit.setCurrentText("s")  # another unit, the same length
+        assert view.length_spin.value() == 300 and window.config.no_stimulation_ms == 300000
+        view.length_unit.setCurrentText("ms")
+        view.length_spin.setValue(800)
+        assert window.duration_label.text().startswith("0.8 s, until ")
         assert window.config.no_stimulation_ms == 800
 
         # Live view
@@ -58,7 +64,7 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert frame is not None and frame.ndim == 2
         # Live shows the region of the experiment recipe.
         assert frame.shape == (160, 400)
-        assert window.recipe_label.text() == "50 Hz, 11 ms, 160 x 400"
+        assert "50 Hz, 11 ms, 160 x 400" in window.experiment_button.toolTip()
 
         # Two fiber ROIs and one background ROI
         image_view.add_fiber_roi()
@@ -295,12 +301,13 @@ def test_gui_runs_a_protocol_after_a_fiber_scan(tmp_path):
         return condition()
 
     try:
-        # The saved protocol is offered above Experiment, after "No stimulation".
-        names = [window.protocol_combo.itemText(i) for i in range(window.protocol_combo.count())]
-        assert names == ["No stimulation", "short"]
-        window.protocol_combo.setCurrentIndex(1)
-        window.on_protocol_chosen()
-        assert window.duration_label.text().startswith("about 2.0 s, would end at ")
+        # The experiment runs what Experiment setup shows; the left panel only displays it.
+        assert window.protocol_label.text() == "No stimulation"
+        window.protocol_view.new_protocol()
+        assert window.protocol_label.text() == "new protocol (not saved)"
+        assert window.protocol_view.open_protocol("short")
+        assert window.protocol_label.text() == "short"
+        assert window.duration_label.text().startswith("about 2.0 s, until ")
 
         # Two ROIs on simulated fibers (top left and middle of the 160 x 400 image).
         window.image_view.set_rois(
@@ -351,7 +358,7 @@ def test_gui_runs_a_protocol_after_a_fiber_scan(tmp_path):
         window.experiment_button.click()
         assert wait_until(lambda: window.recorder.status()["recording"], 5)
         assert window.trial_label.isVisible()
-        assert not window.protocol_combo.isEnabled()
+        assert not window.protocol_view.isEnabled()
         assert wait_until(lambda: "Trial" in window.trial_label.text(), 10)
         assert wait_until(lambda: not window.recorder.status()["recording"], 30)
         process_events_for(app, 0.3)

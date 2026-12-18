@@ -439,11 +439,10 @@ Each color means one thing everywhere. All of them are set in `gui/theme.py`.
 
 This replaces the parts of 7.5, 7.6, 8.9 and 8.12 that say otherwise.
 
-- The Acquisition group has two parts with a line between them. Top: Live and a checkbox "Full frame". Bottom: the experiment dropdown ("No stimulation" or a saved protocol), the Experiment button, one line with the length of the chosen experiment and the time of day it ends ("5.0 min, would end at 17:27" before the start, "ends at" while it runs, "about" for a protocol before its post times are drawn), and the recipe line.
-- There is no box for the number of frames. The length of "No stimulation" is typed in ms in Experiment setup and kept in the configuration file (`no_stimulation_ms`, 5 minutes to start).
-- The recipe line always shows the recipe; it does not change in full frame.
-- The Protocol view is called "Experiment setup". Its dropdown starts with "No stimulation", which shows only the length. New starts a stimulation protocol.
-- The dropdown in the left panel chooses what the Experiment button runs. The dropdown in Experiment setup chooses what is edited. They are independent.
+- The Acquisition group has two parts with a line between them. Top: Live and a checkbox "Full frame". Bottom: two display-only rows, "Protocol" (what the Experiment button runs) and "Duration" (length and the time of day it ends: "5.0 min, until 17:27" before the start, "ends at" while it runs, "about" for a protocol before its post times are drawn), then the Experiment button.
+- There is one protocol dropdown, in the view "Experiment setup" (the former Protocol view). What it shows is what the Experiment button runs. Its first entry is "No stimulation", which has only a length. A protocol with changes that are not saved is refused at the start.
+- There is no box for the number of frames. The length of "No stimulation" is a number with a unit dropdown (ms, s, min) and is kept in ms in the configuration file (`no_stimulation_ms`, 5 minutes to start).
+- Text in the left panel is kept for what needs attention. The rest is a tooltip: the experiment recipe is in the tooltip of the Experiment button, "No gate line set" in the tooltip of the Gate button.
 
 ### 8.12 Full frame in Live, ROI positions and ROI lock (Decided and built 18 December 2026; simulated camera only)
 

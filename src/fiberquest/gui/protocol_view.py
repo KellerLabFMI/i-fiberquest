@@ -20,6 +20,7 @@ from fiberquest.gui import theme
 
 NEW_PROTOCOL = "(new protocol)"
 NO_STIMULATION = "No stimulation"
+LENGTH_UNITS = (("ms", 1), ("s", 1000), ("min", 60000))  # unit, its length in ms
 NO_STIMULATION_KEY = "\x00no stimulation"  # cannot be the name of a protocol file
 NO_STIMULATION_HELP = (
     "No stimulation: the experiment only records, for the length set at the right.\n"
@@ -33,6 +34,8 @@ class ProtocolView(QtWidgets.QWidget):
     protocols_changed = QtCore.pyqtSignal(str)
     # The length of the experiment without stimulation was changed, in ms.
     no_stimulation_length_changed = QtCore.pyqtSignal(float)
+    # What the next experiment will do has changed: another protocol, an edit, a save.
+    experiment_changed = QtCore.pyqtSignal()
 
     def __init__(self, folder, max_power_mw, no_stimulation_ms=300000.0):
         super().__init__()
@@ -156,16 +159,24 @@ class ProtocolView(QtWidgets.QWidget):
         protocol_layout.addLayout(button_row)
         protocol_layout.addWidget(self.modified_label)
         # "No stimulation" has one setting: how long to record.
-        self.length_spin = self.ms_spin("Length of the recording")
-        self.length_spin.setRange(20, 86_400_000)
-        self.length_spin.setSingleStep(10000)
-        self.length_spin.setValue(self.no_stimulation_ms)
-        self.length_spin.valueChanged.disconnect(self.on_edited)
+        # A number and its unit. The length itself is kept in ms.
+        self.length_spin = QtWidgets.QDoubleSpinBox()
+        self.length_spin.setToolTip("Length of the recording")
+        self.length_unit = QtWidgets.QComboBox()
+        for unit, unit_ms in LENGTH_UNITS:
+            self.length_unit.addItem(unit, unit_ms)
+        self.length_unit.setToolTip("Unit of the length")
+        self.length_unit.setCurrentIndex(self.best_length_unit())
+        self.show_length()
         self.length_spin.valueChanged.connect(self.on_length_edited)
+        self.length_unit.currentIndexChanged.connect(self.show_length)
+        length_row = QtWidgets.QHBoxLayout()
+        length_row.addWidget(self.length_spin, stretch=1)
+        length_row.addWidget(self.length_unit)
         self.length_widget = QtWidgets.QWidget()
         length_form = QtWidgets.QFormLayout(self.length_widget)
         length_form.setContentsMargins(0, 0, 0, 0)
-        length_form.addRow("Length", self.length_spin)
+        length_form.addRow("Length", length_row)
         protocol_layout.addWidget(self.length_widget)
         self.trial_widget = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(self.trial_widget)
@@ -373,6 +384,17 @@ class ProtocolView(QtWidgets.QWidget):
     def refresh_checks(self):
         if self.filling:
             return
+        self.update_checks()
+        self.experiment_changed.emit()
+
+    def experiment_name(self):
+        """What the next experiment runs, as shown in the left panel."""
+        if self.no_stimulation:
+            return NO_STIMULATION
+        name = self.protocol_name or "new protocol"
+        return f"{name} (not saved)" if self.modified or self.protocol_name == "" else name
+
+    def update_checks(self):
         self.save_button.setEnabled(not self.no_stimulation and (self.modified or self.protocol_name == ""))
         self.duplicate_button.setEnabled(not self.no_stimulation)
         self.delete_button.setEnabled(not self.no_stimulation and self.protocol_name != "")
@@ -464,8 +486,25 @@ class ProtocolView(QtWidgets.QWidget):
         self.length_widget.setVisible(self.no_stimulation)
         self.trial_widget.setVisible(not self.no_stimulation)
 
+    def best_length_unit(self):
+        """Index of the largest unit that shows the length as a whole number."""
+        for index in (2, 1):
+            if self.no_stimulation_ms % LENGTH_UNITS[index][1] == 0:
+                return index
+        return 0
+
+    def show_length(self, *_):
+        """Show the length in the chosen unit. The length itself does not change."""
+        unit_ms = self.length_unit.currentData()
+        self.length_spin.blockSignals(True)
+        self.length_spin.setDecimals(0 if unit_ms == 1 else 2)
+        self.length_spin.setRange(20 / unit_ms, 86_400_000 / unit_ms)  # one frame to one day
+        self.length_spin.setSingleStep(1000 if unit_ms == 1 else 1)
+        self.length_spin.setValue(self.no_stimulation_ms / unit_ms)
+        self.length_spin.blockSignals(False)
+
     def on_length_edited(self, value):
-        self.no_stimulation_ms = float(value)
+        self.no_stimulation_ms = float(round(value * self.length_unit.currentData()))
         self.refresh_checks()
         self.no_stimulation_length_changed.emit(self.no_stimulation_ms)
 
