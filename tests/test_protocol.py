@@ -6,14 +6,14 @@ FIBERS = {1: "V1 left", 2: "V1 right", 3: "empty"}
 
 
 def example():
-    conditions = p.fill_combinations([(1, "V1 left"), (2, "V1 right")], [1, 5], [1000])
+    conditions = p.fill_combinations([(1, "V1 left"), (2, "V1 right")], [1, 5])
     return p.Protocol(name="test", blocks=5, conditions=conditions)
 
 
 def test_fill_combinations_gives_one_row_per_combination():
-    rows = p.fill_combinations([(1, "a"), (2, "b"), (3, "c")], [1, 5], [500, 1000])
-    assert len(rows) == 12
-    assert rows[0] == p.Condition(1, "a", 1.0, 500.0)
+    rows = p.fill_combinations([(1, "a"), (2, "b"), (3, "c")], [1, 5])
+    assert len(rows) == 6
+    assert rows[0] == p.Condition(1, "a", 1.0)
 
 
 def test_save_and_load_give_the_same_protocol(tmp_path):
@@ -27,7 +27,7 @@ def test_save_and_load_give_the_same_protocol(tmp_path):
 
 def test_unreadable_file_is_refused():
     with pytest.raises(ValueError):
-        p.protocol_from_dict({"conditions": [{"fiber": 1, "power_mw": 1}]})
+        p.protocol_from_dict({"conditions": [{"fiber": 1}]})
     with pytest.raises(ValueError):
         p.protocol_from_dict({"blocks": "many"})
 
@@ -38,9 +38,9 @@ def test_good_protocol_has_no_problems():
 
 def test_checks_find_the_problems():
     protocol = example()
-    protocol.conditions.append(p.Condition(9, "gone", 1, 1000))
-    protocol.conditions.append(p.Condition(1, "V1 left", 100, 1000))
-    protocol.conditions.append(p.Condition(1, "V1 left", 1, 5))
+    protocol.conditions.append(p.Condition(9, "gone", 1))
+    protocol.conditions.append(p.Condition(1, "V1 left", 100))
+    protocol.stim_ms = 5
     protocol.post_max_ms = 10
     texts = " ".join(x.text for x in p.check_protocol(protocol, FIBERS, max_power_mw=75))
     assert "fiber 9 is not in the fiber set" in texts
@@ -104,7 +104,7 @@ def test_never_twice_with_one_fiber_is_refused():
     protocol = p.Protocol(
         blocks=2,
         never_same_fiber_twice=True,
-        conditions=p.fill_combinations([(1, "a")], [1, 5], [1000]),
+        conditions=p.fill_combinations([(1, "a")], [1, 5]),
     )
     assert p.has_errors(p.check_protocol(protocol, {1: "a"}, max_power_mw=75))
     with pytest.raises(ValueError):

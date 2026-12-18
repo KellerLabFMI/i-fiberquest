@@ -29,7 +29,6 @@ class Condition:
     fiber: int  # number of the fiber in the fiber set: the reference
     name: str  # name of that fiber when the protocol was written: a check
     power_mw: float  # laser set power
-    stim_ms: float  # length of the pulse train
 
 
 @dataclass
@@ -39,6 +38,7 @@ class Protocol:
     baseline_after_ms: float = 30000.0
     blocks: int = 10
     pre_ms: float = 2000.0
+    stim_ms: float = 1000.0  # length of the pulse train, the same in every trial
     post_min_ms: float = 3000.0
     post_max_ms: float = 6000.0
     never_same_fiber_twice: bool = False
@@ -95,6 +95,7 @@ def protocol_to_dict(protocol):
         "baseline_after_ms": float(protocol.baseline_after_ms),
         "blocks": int(protocol.blocks),
         "pre_ms": float(protocol.pre_ms),
+        "stim_ms": float(protocol.stim_ms),
         "post_ms": {"min": float(protocol.post_min_ms), "max": float(protocol.post_max_ms)},
         "never_same_fiber_twice": bool(protocol.never_same_fiber_twice),
         "conditions": [
@@ -102,7 +103,6 @@ def protocol_to_dict(protocol):
                 "fiber": int(c.fiber),
                 "name": str(c.name),
                 "power_mw": float(c.power_mw),
-                "stim_ms": float(c.stim_ms),
             }
             for c in protocol.conditions
         ],
@@ -123,7 +123,6 @@ def protocol_from_dict(values):
                 fiber=int(row["fiber"]),
                 name=str(row.get("name", "")),
                 power_mw=float(row["power_mw"]),
-                stim_ms=float(row["stim_ms"]),
             )
             for row in (values.get("conditions") or [])
         ]
@@ -133,6 +132,7 @@ def protocol_from_dict(values):
             baseline_after_ms=float(values.get("baseline_after_ms", defaults.baseline_after_ms)),
             blocks=int(values.get("blocks", defaults.blocks)),
             pre_ms=float(values.get("pre_ms", defaults.pre_ms)),
+            stim_ms=float(values.get("stim_ms", defaults.stim_ms)),
             post_min_ms=float(post.get("min", defaults.post_min_ms)),
             post_max_ms=float(post.get("max", defaults.post_max_ms)),
             never_same_fiber_twice=bool(values.get("never_same_fiber_twice", False)),
@@ -170,11 +170,11 @@ def delete_protocol(folder, name):
 # ---------------------------------------------------------------- conditions
 
 
-def fill_combinations(fibers, powers_mw, stims_ms):
-    """One condition per combination. fibers is a list of (number, name)."""
+def fill_combinations(fibers, powers_mw):
+    """One condition for every fiber with every power. fibers is a list of (number, name)."""
     return [
-        Condition(fiber=int(number), name=str(name), power_mw=float(power), stim_ms=float(stim))
-        for (number, name), power, stim in product(fibers, powers_mw, stims_ms)
+        Condition(fiber=int(number), name=str(name), power_mw=float(power))
+        for (number, name), power in product(fibers, powers_mw)
     ]
 
 
@@ -205,6 +205,8 @@ def check_protocol(protocol, fibers, max_power_mw, frame_ms=DEFAULT_FRAME_MS, fo
         error("A baseline time cannot be negative.")
     if protocol.pre_ms < 0:
         error("The pre time cannot be negative.")
+    if to_frames(protocol.stim_ms, frame_ms) < 1:
+        error(f"The stimulation is shorter than one frame ({frame_ms:g} ms).")
     if protocol.post_min_ms < 0:
         error("The post time cannot be negative.")
     if protocol.post_max_ms < protocol.post_min_ms:
@@ -234,8 +236,6 @@ def check_protocol(protocol, fibers, max_power_mw, frame_ms=DEFAULT_FRAME_MS, fo
             error(
                 f"{where}: {condition.power_mw:g} mW is above the laser limit of {max_power_mw:g} mW."
             )
-        if to_frames(condition.stim_ms, frame_ms) < 1:
-            error(f"{where}: the stimulation is shorter than one frame ({frame_ms:g} ms).")
 
     fibers_used = {condition.fiber for condition in protocol.conditions}
     if protocol.never_same_fiber_twice and len(protocol.conditions) > 1 and len(fibers_used) < 2:
@@ -278,6 +278,7 @@ def make_schedule(protocol, seed=None, frame_ms=DEFAULT_FRAME_MS):
     rng = random.Random(seed)
 
     pre_frames = to_frames(protocol.pre_ms, frame_ms)
+    stim_frames = max(to_frames(protocol.stim_ms, frame_ms), 1)
     post_min = to_frames(protocol.post_min_ms, frame_ms)
     post_max = max(to_frames(protocol.post_max_ms, frame_ms), post_min)
 
@@ -289,7 +290,6 @@ def make_schedule(protocol, seed=None, frame_ms=DEFAULT_FRAME_MS):
             protocol.conditions, rng, last_fiber, protocol.never_same_fiber_twice
         )
         for condition in block:
-            stim_frames = max(to_frames(condition.stim_ms, frame_ms), 1)
             post_frames = rng.randint(post_min, post_max)  # flat, both ends included
             trials.append(
                 Trial(
@@ -311,7 +311,7 @@ def make_schedule(protocol, seed=None, frame_ms=DEFAULT_FRAME_MS):
 def expected_frames(protocol, frame_ms=DEFAULT_FRAME_MS):
     """Length of the experiment with the middle post time, for showing while editing."""
     post = (protocol.post_min_ms + protocol.post_max_ms) / 2
-    trial_ms = sum(protocol.pre_ms + c.stim_ms + post for c in protocol.conditions)
+    trial_ms = len(protocol.conditions) * (protocol.pre_ms + protocol.stim_ms + post)
     total_ms = protocol.baseline_before_ms + protocol.baseline_after_ms + protocol.blocks * trial_ms
     return to_frames(total_ms, frame_ms)
 

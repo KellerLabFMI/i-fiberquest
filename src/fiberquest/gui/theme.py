@@ -216,6 +216,10 @@ QLabel[error="true"] {{
     color: {theme.danger};
     font-weight: bold;
 }}
+QLabel[ok="true"] {{
+    color: {theme.ok};
+    font-weight: bold;
+}}
 QCheckBox::indicator {{
     width: 14px;
     height: 14px;
@@ -350,7 +354,7 @@ def set_style_flag(widget, name, on):
     """Switch a stylesheet flag of a widget on or off.
 
     The stylesheet uses these flags: QLabel[warning="true"] is drawn in amber,
-    QLabel[error="true"] in red, QLabel#stateLabel[recording="true"] as the
+    QLabel[error="true"] in red, QLabel[ok="true"] in green, QLabel#stateLabel[recording="true"] as the
     recording indicator, QPushButton[running="true"] as a red Stop button.
     """
     value = "true" if on else "false"

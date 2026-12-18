@@ -261,9 +261,9 @@ Design agreed with Leonardo on 18 December 2026. Not built yet.
 
 - Baseline time before the first trial and after the last one, in ms.
 - Number of blocks.
-- A trial is: pre time, stimulation, post time. All times are typed in ms. Pre and post are the same for every trial of the protocol. Trials are expected to be about 2 to 10 s long.
+- A trial is: pre time, stimulation, post time. All times are typed in ms. Pre time and stimulation length are the same for every trial of the protocol. Trials are expected to be about 2 to 10 s long.
 - The post time is random with a flat distribution between a minimum and a maximum. All post times are drawn before the start, so the exact length of the experiment is known and shown before it begins.
-- List of conditions. A condition is: target fiber, laser power (the OBIS set power in mW), stimulation duration in ms.
+- List of conditions. A condition is: target fiber and laser power (the OBIS set power in mW). The stimulation length is not part of a condition (changed 18 December 2026).
 - Option "never the same fiber twice in a row" (off by default).
 - No control trials. A fiber that is not in the mouse can be stimulated instead.
 
@@ -279,12 +279,13 @@ baseline_before_ms: 30000
 baseline_after_ms: 30000
 blocks: 10
 pre_ms: 2000
+stim_ms: 1000
 post_ms: {min: 3000, max: 6000}
 never_same_fiber_twice: false
 conditions:
-  - {fiber: 1, name: V1 left,  power_mw: 1, stim_ms: 1000}
-  - {fiber: 1, name: V1 left,  power_mw: 5, stim_ms: 1000}
-  - {fiber: 2, name: V1 right, power_mw: 1, stim_ms: 1000}
+  - {fiber: 1, name: V1 left,  power_mw: 1}
+  - {fiber: 1, name: V1 left,  power_mw: 5}
+  - {fiber: 2, name: V1 right, power_mw: 1}
 ```
 
 ### 7.2 Target fiber: number and name
@@ -306,13 +307,14 @@ conditions:
 - The protocol has no unsaved changes.
 - Experiment refuses to start if a check fails and says why.
 
-### 7.5 Protocol view
+### 7.5 Protocol view (built 18 December 2026, `gui/protocol_view.py`)
 
 - A fourth mode, "Protocol", between Scan and Traces.
-- Top row: protocol dropdown and the new, duplicate, save and delete buttons.
-- General block: baselines, blocks, pre, post minimum and maximum, the "never the same fiber twice" option.
-- Conditions table with three columns: fiber, power, stimulation duration. "Fill combinations" takes a list of fibers, a list of powers and a list of durations and writes one row per combination; the rows can then be edited or deleted one by one. The table is what is saved.
-- Bottom: the checks in green or red, the number of trials, the total duration, and a plot of the planned timeline.
+- Box "Conditions": a table with one row per condition (fiber, power). Each row has its own delete button. Under it "Add condition" and "Delete all". The table is what is saved.
+- Box "Fill the table": tick fibers, type a list of powers, press the button; the table gets one condition for every ticked fiber at every power. A short text in the box explains this.
+- Right panel, group "Protocol": the dropdown on one row; New, Copy, Save and Delete on the next row; the note "Changed, not saved"; then the settings shared by all trials (baseline before, blocks, pre, stimulation, post shortest and longest, baseline after, "never the same fiber twice in a row").
+- Right panel, group "Checks": number of conditions, number of trials, length of one trial, length of the experiment, then "Ready to run" in green or "Cannot run yet" in red with the list of reasons. Warnings (a renamed fiber) are amber, with a button that takes the current fiber names.
+- No timeline plot (removed 18 December 2026, not useful).
 
 ### 7.6 Choosing and running
 

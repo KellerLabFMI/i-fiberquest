@@ -178,24 +178,31 @@ def test_protocol_view_edits_checks_and_saves(tmp_path):
 
     view = ProtocolView(str(tmp_path), max_power_mw=75)
     view.set_fibers({1: "V1 left", 2: "V1 right"})
-    assert "no conditions" in view.checks_label.text()
+    assert "no conditions" in view.errors_label.text()
 
-    view.set_conditions(protocols.fill_combinations([(1, "V1 left"), (2, "V1 right")], [1, 5], [1000]))
+    # The fill box: every ticked fiber at every power.
+    assert "= 4 conditions" in view.fill_button.text()
+    view.fill_combinations()
     view.blocks_spin.setValue(5)
     assert view.table.rowCount() == 4
-    assert view.checks_label.text() == "Ready to run."
-    assert "20 trials" in view.summary_label.text()
+    assert view.state_label.text() == "Ready to run"
+    assert view.trials_value.text().startswith("20")
     assert view.modified
 
     # A power above the laser limit is an error.
     view.table.item(0, 1).setText("100")
-    assert "above the laser limit" in view.checks_label.text()
+    assert "above the laser limit" in view.errors_label.text()
     view.table.item(0, 1).setText("1")
+
+    # The trash button of a row deletes that row; the stimulation length is one setting.
+    view.table.cellWidget(3, 2).click()
+    assert view.table.rowCount() == 3
+    view.stim_spin.setValue(500)
 
     view.write("test protocol")
     assert not view.modified
     saved = protocols.load_protocol(tmp_path, "test protocol")
-    assert len(saved.conditions) == 4 and saved.blocks == 5
+    assert len(saved.conditions) == 3 and saved.blocks == 5 and saved.stim_ms == 500
 
     # A renamed fiber is a warning, and the names can be taken from the set.
     view.set_fibers({1: "renamed", 2: "V1 right"})
