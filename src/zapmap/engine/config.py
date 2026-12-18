@@ -12,6 +12,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / "zapmap.yaml"
 
+DEFAULT_POWER_PRESETS_MW = [0.25, 0.5, 0.75, 1.0]
+
 _FILE_HEADER = """\
 # zapmap settings. Plain text; edit by hand or from the app.
 # Relative paths are taken from the repository root.
@@ -23,6 +25,7 @@ _FILE_HEADER = """\
 # fiber_set_folder: where the named fiber sets (ROIs of a patch cable) are kept
 # fiber_set:      the fiber set that is loaded when the app starts
 # online_analysis: settings of the online analysis widgets, one block per widget
+# laser_power_presets_mw: the four power preset buttons of the Laser group
 # hardware:       NI board, galvo mirrors, laser gate and laser USB link
 #                 (see engine/daq.py and engine/laser.py); only values that
 #                 differ from the defaults need to be here.
@@ -45,6 +48,8 @@ class Config:
     # Board, galvo and laser gate settings: {setting name: value}. Missing ones
     # take the defaults of engine/daq.py.
     hardware: dict = field(default_factory=dict)
+    # Powers of the four preset buttons in the Laser group, in mW.
+    laser_power_presets_mw: list = field(default_factory=lambda: list(DEFAULT_POWER_PRESETS_MW))
 
 
 def _absolute(path_text):
@@ -75,7 +80,20 @@ def load_config(path=None):
         fiber_set=str(values.get("fiber_set") or ""),
         online_analysis=dict(values.get("online_analysis") or {}),
         hardware=dict(values.get("hardware") or {}),
+        laser_power_presets_mw=_power_presets(values.get("laser_power_presets_mw")),
     )
+
+
+def _power_presets(values):
+    """Four powers in mW. Missing or unreadable entries take the default."""
+    presets = list(DEFAULT_POWER_PRESETS_MW)
+    if isinstance(values, list):
+        for index, value in enumerate(values[: len(presets)]):
+            try:
+                presets[index] = max(float(value), 0.0)
+            except (TypeError, ValueError):
+                pass
+    return presets
 
 
 def save_config(config, path=None):
@@ -92,6 +110,7 @@ def save_config(config, path=None):
         "fiber_set": str(config.fiber_set),
         "online_analysis": config.online_analysis,
         "hardware": config.hardware,
+        "laser_power_presets_mw": [float(value) for value in config.laser_power_presets_mw],
     }
     with open(path, "w", encoding="utf-8") as f:
         f.write(_FILE_HEADER)

@@ -29,3 +29,16 @@ def test_save_then_load(tmp_path):
     save_config(config, path)
     assert load_config(path) == config
     assert path.read_text().startswith("#")  # the comments are kept at the top
+
+
+def test_power_presets_are_kept_and_bad_ones_take_the_default(tmp_path):
+    from zapmap.engine.config import DEFAULT_POWER_PRESETS_MW, load_config, save_config
+
+    path = tmp_path / "zapmap.yaml"
+    config = load_config(path)
+    assert config.laser_power_presets_mw == DEFAULT_POWER_PRESETS_MW
+    config.laser_power_presets_mw[3] = 0.35
+    save_config(config, path)
+    assert load_config(path).laser_power_presets_mw == [0.25, 0.5, 0.75, 0.35]
+    path.write_text("laser_power_presets_mw: [2, oops]\n", encoding="utf-8")
+    assert load_config(path).laser_power_presets_mw == [2.0, 0.5, 0.75, 1.0]

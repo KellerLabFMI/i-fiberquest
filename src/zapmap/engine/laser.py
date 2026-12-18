@@ -219,6 +219,7 @@ class Laser:
             "power_setpoint_mw": self.power_setpoint_mw,
             "power_output_mw": self.power_output_mw,
             "max_power_mw": min(self.max_power_mw, self.laser_limit_mw) if self.connected else self.max_power_mw,
+            "min_power_mw": self.laser_minimum_mw if self.connected else 0.0,
             "interlock_ok": self.interlock_ok,
             "fault": self.fault,
             "gate_problem": self.gate_allowed() if self.connected else "",
