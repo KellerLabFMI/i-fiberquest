@@ -35,8 +35,7 @@ class ProtocolView(QtWidgets.QWidget):
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.ACTIVE_THEME.spacing_px)
-        layout.addWidget(self.build_conditions_box())
-        layout.addStretch()
+        layout.addWidget(self.build_conditions_box(), stretch=1)
         layout.addWidget(self.build_right_panel())
 
         self.refresh_combo()
@@ -74,7 +73,6 @@ class ProtocolView(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(box)
         layout.addWidget(self.table)
         layout.addLayout(buttons)
-        box.setFixedWidth(560)
         self.show_delete_button()
         return box
 
