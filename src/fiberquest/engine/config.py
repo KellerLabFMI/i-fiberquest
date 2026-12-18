@@ -25,6 +25,8 @@ _FILE_HEADER = """\
 # fiber_set_folder: where the named fiber sets (ROIs of a patch cable) are kept
 # fiber_set:      the fiber set that is loaded when the app starts
 # protocol_folder: where the stimulation protocols are kept
+# experiment_recipe: how every experiment is recorded (engine/recipe.py);
+#                 only values that differ from the defaults need to be here
 # online_analysis: settings of the online analysis widgets, one block per widget
 # laser_power_presets_mw: the four power preset buttons of the Laser group
 # hardware:       NI board, galvo mirrors, laser gate and laser USB link
@@ -52,6 +54,9 @@ class Config:
     hardware: dict = field(default_factory=dict)
     # Powers of the four preset buttons in the Laser group, in mW.
     laser_power_presets_mw: list = field(default_factory=lambda: list(DEFAULT_POWER_PRESETS_MW))
+    # The experiment recipe: {setting name: value}. Missing ones take the
+    # defaults of engine/recipe.py.
+    experiment_recipe: dict = field(default_factory=dict)
 
 
 def _absolute(path_text):
@@ -84,6 +89,7 @@ def load_config(path=None):
         online_analysis=dict(values.get("online_analysis") or {}),
         hardware=dict(values.get("hardware") or {}),
         laser_power_presets_mw=_power_presets(values.get("laser_power_presets_mw")),
+        experiment_recipe=dict(values.get("experiment_recipe") or {}),
     )
 
 
@@ -115,6 +121,7 @@ def save_config(config, path=None):
         "online_analysis": config.online_analysis,
         "hardware": config.hardware,
         "laser_power_presets_mw": [float(value) for value in config.laser_power_presets_mw],
+        "experiment_recipe": config.experiment_recipe,
     }
     with open(path, "w", encoding="utf-8") as f:
         f.write(_FILE_HEADER)
