@@ -187,8 +187,8 @@ class MainWindow(QtWidgets.QMainWindow):
         live_row.addWidget(self.full_frame_button)
         acquisition_layout.addLayout(live_row)
         acquisition_layout.addWidget(divider)
-        acquisition_layout.addLayout(experiment_form)
         acquisition_layout.addWidget(self.experiment_button)
+        acquisition_layout.addLayout(experiment_form)
         acquisition_layout.addWidget(self.trial_label)
 
         # Laser: emission, gate and park on one row, always in reach. Emission

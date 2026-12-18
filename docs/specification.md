@@ -439,7 +439,7 @@ Each color means one thing everywhere. All of them are set in `gui/theme.py`.
 
 This replaces the parts of 7.5, 7.6, 8.9 and 8.12 that say otherwise.
 
-- The Acquisition group has two parts with a line between them. Top: Live and a checkbox "Full frame". Bottom: two display-only rows, "Protocol" (what the Experiment button runs) and "Duration" (length and the time of day it ends: "5.0 min, until 17:27" before the start, "ends at" while it runs, "about" for a protocol before its post times are drawn), then the Experiment button.
+- The Acquisition group has two parts with a line between them. Top: Live and a checkbox "Full frame". Bottom: the Experiment button, and under it two display-only rows, "Protocol" (what the Experiment button runs) and "Duration" (length and the time of day it ends: "5.0 min, until 17:27" before the start, "ends at" while it runs, "about" for a protocol before its post times are drawn).
 - There is one protocol dropdown, in the view "Experiment setup" (the former Protocol view). What it shows is what the Experiment button runs. Its first entry is "No stimulation", which has only a length. A protocol with changes that are not saved is refused at the start.
 - There is no box for the number of frames. The length of "No stimulation" is a number with a unit dropdown (ms, s, min) and is kept in ms in the configuration file (`no_stimulation_ms`, 5 minutes to start).
 - Text in the left panel is kept for what needs attention. The rest is a tooltip: the experiment recipe is in the tooltip of the Experiment button, "No gate line set" in the tooltip of the Gate button.
