@@ -215,3 +215,102 @@ def test_protocol_view_edits_checks_and_saves(tmp_path):
     view.use_current_names()
     assert view.warnings_label.text() == ""
     assert view.read_protocol().conditions[0].name == "renamed"
+
+
+def test_gui_runs_a_protocol_after_a_fiber_scan(tmp_path):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    from PyQt6 import QtWidgets
+
+    from fiberquest.engine import protocol as protocols
+    from fiberquest.engine.config import Config
+    from fiberquest.engine.engine_process import EngineProcess
+    from fiberquest.engine.traces import Roi
+    from fiberquest.gui.main_window import MainWindow
+    from fiberquest.gui.theme import apply_theme
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    apply_theme(app)
+
+    config = Config(
+        save_folder=str(tmp_path / "data"),
+        stack_id_file=str(tmp_path / "stackid.txt"),
+        default_camera="simulated",
+        protocol_folder=str(tmp_path / "protocols"),
+        fiber_set_folder=str(tmp_path / "fiber_sets"),
+        # A fast recipe and a small scan, so the test is short.
+        experiment_recipe={"frame_rate_hz": 200, "exposure_ms": 0.5, "pulse_ms": 0.5, "margin_ms": 0.1},
+        hardware={"laser": "simulated", "scan_points": 12, "scan_half_width_v": 0.7},
+    )
+    protocol = protocols.Protocol(
+        name="short", baseline_before_ms=100, baseline_after_ms=100, blocks=2, pre_ms=100,
+        stim_ms=50, post_min_ms=50, post_max_ms=100,
+        conditions=protocols.fill_combinations([(1, "left"), (2, "middle")], [2, 5]),
+    )
+    protocols.save_protocol(config.protocol_folder, protocol)
+
+    engine = EngineProcess("simulated", config)
+    window = MainWindow(config, engine, "simulated")
+    window.show()
+
+    def wait_until(condition, seconds):
+        end = time.monotonic() + seconds
+        while not condition() and time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        return condition()
+
+    try:
+        # The saved protocol is offered above Experiment, after "No stimulation".
+        names = [window.protocol_combo.itemText(i) for i in range(window.protocol_combo.count())]
+        assert names == ["No stimulation", "short"]
+        window.protocol_combo.setCurrentIndex(1)
+        window.on_protocol_chosen()
+        assert not window.frames_spin.isEnabled()
+
+        # Two ROIs on simulated fibers (top left and middle of the 160 x 400 image).
+        window.image_view.set_rois(
+            [Roi("left", 80, 30, 14, number=1), Roi("middle", 200, 80, 14, number=2)]
+        )
+
+        # Without a fiber scan the protocol is refused: nobody knows where the fibers are.
+        engine.laser.set_emission(True)
+        assert wait_until(lambda: engine.laser.status()["emission_on"], 10)
+        try:
+            window.protocol_run.start(protocols.protocol_to_dict(protocol), window.image_view.get_rois())
+            raise AssertionError("started without a fiber scan")
+        except ValueError as error:
+            assert "not found by the fiber scan" in str(error)
+
+        # Fiber scan in Live.
+        window.live_button.click()
+        assert wait_until(lambda: window.recorder.status()["frame_rate_hz"] > 0, 5)
+        engine.fiber_scan.start()
+        assert wait_until(lambda: not engine.fiber_scan.status()["running"], 60)
+        found = [fiber["found"] for fiber in engine.fiber_scan.status()["result"]["fibers"]]
+        assert found == [True, True]
+        window.live_button.click()
+        assert wait_until(lambda: not window.recorder.status()["running"], 5)
+        engine.laser.set_emission(True)  # Stop does not switch the emission off, but be sure
+        assert wait_until(lambda: engine.laser.status()["emission_on"], 10)
+
+        # The experiment runs the protocol to its end.
+        window.experiment_button.click()
+        assert wait_until(lambda: window.recorder.status()["recording"], 5)
+        assert window.trial_label.isVisible()
+        assert not window.protocol_combo.isEnabled()
+        assert wait_until(lambda: "Trial" in window.trial_label.text(), 10)
+        assert wait_until(lambda: not window.recorder.status()["recording"], 30)
+        process_events_for(app, 0.3)
+        status = window.recorder.status()
+        assert status["error"] is None
+        assert status["frames_saved"] == window.planned_frames
+        assert window.protocol_run.status()["trial"] == 8
+        stack_name = status["stack_name"]
+        folder = tmp_path / "data"
+        assert (folder / f"{stack_name}_protocol.yaml").exists()
+        assert len((folder / f"{stack_name}_trials.csv").read_text().splitlines()) == 4 + 8
+        assert not engine.board.status()["laser_on"]
+    finally:
+        window.close()
+        engine.close()

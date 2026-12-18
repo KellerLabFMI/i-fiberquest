@@ -43,7 +43,7 @@ The software does not have to look fancy. It has to be reliable and simple to ch
 | Lab metafile pipeline | Files do not need to fit it directly | Decided |
 | Power meter | Values typed in by hand | Decided |
 | Mouse, drug, session info | Recorded separately, not in this software | Decided |
-| NI board model | USB-6211 is too limited; a different board can be considered | Open |
+| NI board model | NI PCIe-6321 with a BNC-2090A breakout (17 December 2026) | Decided |
 
 ## 3. Hardware
 
@@ -318,11 +318,17 @@ conditions:
 - Right panel, group "Checks": number of conditions, number of trials, length of one trial, length of the experiment, then "Ready to run" in green or "Cannot run yet" in red with the list of reasons. Warnings (a renamed fiber) are amber, with a button that takes the current fiber names.
 - No timeline plot (removed 18 December 2026, not useful).
 
-### 7.6 Choosing and running
+### 7.6 Choosing and running (built 18 December 2026 for the simulated board; NI board not built)
 
-- A protocol dropdown in the Acquisition group of the left panel, above Experiment. The first entry is "No stimulation": a recording of a typed length in frames, as before. With any other protocol the length comes from the protocol and is read-only.
-- During a run the left panel shows the trial number of the total, the fiber and power of the current trial, and the time left.
+- A protocol dropdown in the Acquisition group of the left panel, between Live and Experiment. The first entry is "No stimulation": a recording of a typed length in frames, as before. With a protocol the length comes from the protocol and cannot be typed.
+- Experiment with a protocol is refused, with the reason, if: the protocol has unsaved changes in the Protocol view, a check of 7.4 fails, the laser has no USB link, the laser emission is off, or the laser reports a problem. A renamed fiber asks for a yes first.
+- The run is in the acquisition process (`engine/experiment.py`, `ProtocolRun`). During the pre time of each trial it sets the laser power over USB and points the mirrors at the fiber; after the last pulse the mirrors go to the park position. The board fires the laser pulses (`Board.prepare_pulse_plan`, `start_pulse_plan`).
+- During a run the left panel shows "Trial 12 of 80: fiber 2 V1 right, 5 mW" under the recipe line.
 - Stop ends the run early and the files stay valid. There is no pause.
+- If the stimulation fails during a run (for example the laser link breaks), the laser gate goes off, the mirrors are parked, the message is shown, and the recording goes on to its end.
+- Saved with the recording (names proposed, open point 7): `<name>_protocol.yaml`, a copy of the protocol, and `<name>_trials.csv`, one row per trial (trial, block, fiber, name, power_mw, start_frame, stim_frame, stim_frames, post_frames; frames count from 0) with the seed in the first line. The `.pii` gets a section `[protocol]` with the name, the seed, the number of trials and the planned frames.
+- Simulated board: it only remembers the pulse plan, and the simulated camera times itself. The simulated fiber under the laser answers to each stimulation.
+- NI board (PCIe-6321): not built. A protocol is refused with a clear message. To build on the rig: a counter sends the camera triggers, and the laser gate on a port0 line (hardware-timed) is clocked from the same source. Until then the steps between trials follow the count of frames that arrived; on the rig they should follow the count of triggers sent.
 
 ## 8. GUI
 
@@ -453,13 +459,13 @@ Each color means one thing everywhere. All of them are set in `gui/theme.py`.
 
 ## 11. Open points
 
-1. Which NI board to buy or borrow (section 3.1).
+1. Decided (17 December 2026): NI PCIe-6321 with a BNC-2090A breakout. The laser gate is on a port0 line (P0.0 to the USER1 BNC); port0 is hardware-timed, the PFI and port1 lines are software-timed only.
 2. Decided (18 December 2026): laser power over USB between trials (section 8.10).
 3. LED: always on, or switched with the exposure? Power set by a knob or by the software?
 4. Eye camera: which program records it, and how does it get the same stackID and start time?
 5. Does the software need to send or receive a start signal (the lab aux files have a "Shutter" channel for this)?
 6. Confirm the aux format (`.lvd` + `.ach`) and the meaning of the `.lvd` header numbers.
-7. Extensions for the protocol copy, trial log and calibration copy.
+7. Extensions for the protocol copy, trial log and calibration copy. Proposed and in use since 18 December 2026: `<name>_protocol.yaml` and `<name>_trials.csv` (section 7.6).
 8. Record to a local SSD and copy afterwards?
 9. Location calibration method: fluorescent slide, or an automatic galvo scan that looks for the glow of each fiber (to be tested).
 10. dF/F in the trigger-aligned traces (not in the live view): how to define the baseline; subtract a background ROI or not.

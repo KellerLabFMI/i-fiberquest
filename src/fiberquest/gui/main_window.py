@@ -13,13 +13,14 @@ The window only shows what the engine reports and sends commands to it.
 from PyQt6 import QtCore, QtWidgets
 
 from fiberquest.engine import fiber_sets
+from fiberquest.engine import protocol as protocols
 from fiberquest.engine.calibration import result_for_pii
 from fiberquest.engine.camera import CAMERA_NAMES
 from fiberquest.engine.config import save_config
 from fiberquest.engine.daq import BOARD_NAMES, hardware_values
 from fiberquest.engine.engine_process import EngineProcess, emergency_laser_off
 from fiberquest.engine.laser import LASER_NAMES
-from fiberquest.engine.recipe import camera_values, recipe_from_values
+from fiberquest.engine.recipe import camera_values, recipe_from_values, recipe_to_values
 from fiberquest.gui import theme
 from fiberquest.gui.image_view import ImageView
 from fiberquest.gui.path_label import PathLabel
@@ -50,6 +51,8 @@ POWER_SLIDER_STEPS = 200
 LASER_USB_SETTINGS = ("laser", "laser_port", "laser_max_power_mw")
 
 
+NO_STIMULATION = "No stimulation"
+
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, config, engine, camera_name):
         """engine: an EngineProcess. The camera and the saving run in that process."""
@@ -63,6 +66,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.board = engine.board
         self.laser = engine.laser
         self.fiber_scan = engine.fiber_scan
+        self.protocol_run = engine.protocol_run
         self.board_status = None
         self.laser_status = None
         self.engine_loss_handled = False  # the laser was switched off after the process died
@@ -71,6 +75,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.last_frame = None
         self.is_recording = False
         self.experiment_running = False  # an experiment we started and have not tidied up
+        self.protocol_running = False  # the experiment that runs has a protocol
         self.planned_frames = None  # length of the current or last experiment
 
         self.image_view = ImageView(config.fiber_set_folder)
@@ -78,6 +83,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.scan_view = ScanView(self.board, self.fiber_scan)
         self.protocol_view = ProtocolView(config.protocol_folder, self.max_laser_power_mw())
         self.image_view.rois_changed.connect(self.on_rois_changed)
+        self.protocol_view.protocols_changed.connect(self.refresh_protocol_combo)
         # A color picked in trace mode goes to the image view, which owns the ROIs.
         self.trace_view.roi_color_picked.connect(self.image_view.set_roi_color)
         self.image_view.roi_colors_changed.connect(self.on_roi_colors_changed)
@@ -101,6 +107,7 @@ class MainWindow(QtWidgets.QMainWindow):
             )
         self.update_camera_offset()
         self.apply_recipe()
+        self.refresh_protocol_combo()
 
         # Show the fiber set used last, so a shift of the fibers is seen at once.
         if config.fiber_set in fiber_sets.list_fiber_sets(config.fiber_set_folder):
@@ -133,6 +140,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.experiment_button.clicked.connect(self.toggle_experiment)
         self.button_looks = {}  # button -> what it shows now, to redraw only on a change
 
+        # What the experiment does: only record, or run a saved protocol.
+        self.protocol_combo = QtWidgets.QComboBox()
+        self.protocol_combo.setToolTip(
+            "The stimulation protocol of the experiment. Protocols are written in the Protocol view."
+        )
+        self.protocol_combo.activated.connect(self.on_protocol_chosen)
+        self.trial_label = QtWidgets.QLabel()
+        self.trial_label.setWordWrap(True)
+        self.trial_label.setVisible(False)
+
         self.frames_spin = QtWidgets.QSpinBox()
         self.frames_spin.setRange(1, 10_000_000)
         self.frames_spin.setSingleStep(500)
@@ -149,6 +166,7 @@ class MainWindow(QtWidgets.QMainWindow):
         acquisition_box = QtWidgets.QGroupBox("Acquisition")
         acquisition_layout = QtWidgets.QVBoxLayout(acquisition_box)
         acquisition_layout.addWidget(self.live_button)
+        acquisition_layout.addWidget(self.protocol_combo)
         acquisition_layout.addWidget(self.experiment_button)
         acquisition_layout.addLayout(length_row)
         # How every experiment is recorded (Settings > Experiment acquisition).
@@ -159,6 +177,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "Change it in Settings > Experiment acquisition."
         )
         acquisition_layout.addWidget(self.recipe_label)
+        acquisition_layout.addWidget(self.trial_label)
 
         # Laser: emission, gate and park on one row, always in reach. Emission
         # and Gate say their state in words and are blue while on.
@@ -417,6 +436,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.power_spin_filled = False
         self.set_engine_controls_enabled(True)
         self.scan_view.set_engine(self.board, self.fiber_scan)
+        self.protocol_run = new_engine.protocol_run
         self.last_frame = None
         self.apply_recipe()
         self.image_view.set_saturation_level(self.camera.max_value)
@@ -504,6 +524,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 setattr(self.config, name, value)
             self.image_view.set_fiber_set_folder(self.config.fiber_set_folder)
             self.protocol_view.set_folder(self.config.protocol_folder)
+            self.refresh_protocol_combo()
             self.save_settings()
         if changes["camera"]:
             self.apply_camera_settings(changes["camera"])
@@ -733,8 +754,102 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "Live", str(error))
         self.update_status()
 
+    # ----- protocol of the experiment -----
+
+    def chosen_protocol(self):
+        """Name of the protocol the experiment will run, "" for no stimulation."""
+        return self.protocol_combo.currentData() or ""
+
+    def refresh_protocol_combo(self, *_):
+        """Fill the dropdown with the saved protocols. The choice is kept if it still exists."""
+        chosen = self.chosen_protocol()
+        self.protocol_combo.blockSignals(True)
+        self.protocol_combo.clear()
+        self.protocol_combo.addItem(NO_STIMULATION, "")
+        for name in protocols.list_protocols(self.config.protocol_folder):
+            self.protocol_combo.addItem(name, name)
+        self.protocol_combo.setCurrentIndex(max(self.protocol_combo.findData(chosen), 0))
+        self.protocol_combo.blockSignals(False)
+        self.on_protocol_chosen()
+
+    def on_protocol_chosen(self, *_):
+        """With a protocol the length comes from the protocol and cannot be typed."""
+        name = self.chosen_protocol()
+        self.frames_spin.setEnabled(name == "" and not self.is_recording)
+        if name:
+            try:
+                protocol = protocols.load_protocol(self.config.protocol_folder, name)
+            except (OSError, ValueError):
+                return
+            # The real length is known at the start, when the post times are drawn.
+            self.frames_spin.setValue(protocols.expected_frames(protocol, self.recipe.frame_ms))
+        self.experiment_button.setToolTip(
+            f"Record and run the protocol '{name}'" if name
+            else "Save a recording of the length below"
+        )
+
+    def start_protocol(self, name):
+        """Start an experiment that runs this saved protocol. Returns True if it started."""
+        if self.protocol_view.protocol_name == name and self.protocol_view.modified:
+            QtWidgets.QMessageBox.warning(
+                self, "Experiment",
+                f"The protocol '{name}' has changes that are not saved. Save it first.",
+            )
+            return False
+        rois = self.image_view.get_rois()
+        protocol = protocols.load_protocol(self.config.protocol_folder, name)
+        fibers = {roi.number: roi.name for roi in rois if not roi.is_background}
+        problems = protocols.check_protocol(
+            protocol, fibers, self.max_laser_power_mw(), self.recipe.frame_ms
+        )
+        warnings = [problem.text for problem in problems if not problem.is_error]
+        if warnings and not protocols.has_errors(problems):
+            answer = QtWidgets.QMessageBox.question(
+                self, "Experiment", "\n".join(warnings) + "\n\nStart anyway?"
+            )
+            if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+                return False
+        started = self.protocol_run.start(
+            protocols.protocol_to_dict(protocol),
+            rois,
+            recipe_values=recipe_to_values(self.recipe),
+            fiber_set=self.image_view.fiber_set_label(),
+            pii_sections={"galvo_calibration": result_for_pii(self.scan_view.calibration_result)},
+        )
+        self.planned_frames = started["total_frames"]
+        self.experiment_running = True
+        return True
+
+    def show_trial(self, recording):
+        """Under the recipe line: which trial of the protocol runs now."""
+        if not (recording and self.protocol_running):
+            self.trial_label.setVisible(False)
+            return
+        status = self.protocol_run.status()
+        if status["error"]:
+            text = status["error"]
+        elif status["trial"] == 0:
+            text = f"Baseline, then {status['n_trials']} trials"
+        else:
+            text = (
+                f"Trial {status['trial']} of {status['n_trials']}: fiber {status['fiber']} "
+                f"{status['name']}, {status['power_mw']:g} mW"
+            )
+        theme.set_style_flag(self.trial_label, "error", bool(status["error"]))
+        self.trial_label.setText(text)
+        self.trial_label.setVisible(True)
+
     def start_experiment(self):
         n_frames = self.frames_spin.value()
+        self.protocol_running = False
+        name = self.chosen_protocol()
+        if name:
+            try:
+                self.protocol_running = self.start_protocol(name)
+            except Exception as error:
+                QtWidgets.QMessageBox.warning(self, "Experiment", str(error))
+            self.update_status()
+            return
         try:
             self.recipe.check()  # exposure + readout + laser pulse must fit in the frame
             self.recorder.start_recording(
@@ -1018,8 +1133,12 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.live_button.setEnabled(not recording)
         self.experiment_button.setEnabled(recording or not running)
-        self.frames_spin.setEnabled(not recording)
-        for widget in (self.settings_button, self.camera_combo, self.board_combo, self.laser_combo):
+        self.frames_spin.setEnabled(not recording and self.chosen_protocol() == "")
+        self.show_trial(recording)
+        for widget in (
+            self.settings_button, self.camera_combo, self.board_combo, self.laser_combo,
+            self.protocol_combo,
+        ):
             widget.setEnabled(not recording)
 
         if recording != self.is_recording:
