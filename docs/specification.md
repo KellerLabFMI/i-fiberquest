@@ -315,7 +315,7 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 - Scan mode (between Image and Traces), page "Manual": one row with the current X and Y voltages (not editable), one row with the target X and Y, a "Move to" button and Park. The current mirror position is also drawn as a ring on the fiber map. The standard waveforms (`engine/waveforms.py`, `Board.start_waveform`) stay in the engine for scripts, but their controls were removed from the GUI on 17 December 2026 (not useful there).
 - Limits are checked in the engine before anything is sent: a position or waveform outside the galvo limits, or faster than the fastest waveform allowed, is refused.
 - Laser gate: off unless the "Laser gate" button in the left panel is pressed. Stop in the left panel, closing the app, the window disappearing, new hardware settings and any board error switch the gate off, stop the waveform and park the mirrors (`Board.make_safe`).
-- Not built yet: laser power, camera triggers and aux recording by the board, protocols.
+- Not built yet: camera triggers and aux recording by the board, protocols. Laser power over USB: section 8.10.
 
 ### 8.8 Fiber scan: the galvo calibration (Decided, 17 December 2026; simulated only, not tested on the rig)
 
@@ -335,11 +335,23 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 
 - Group "Acquisition": Live (play icon) and Experiment (circle icon). The button of the mode that runs turns red and reads "Stop"; the other button is disabled meanwhile. Under them, on one line, the experiment length in frames and its duration.
 - Group "Laser": a toggle button for the laser gate and a Park button. The gate state is always visible here.
-- Group "Hardware": one line each for the camera, the DAQ board and the OBIS laser, with a green dot (connected) or a red dot (not connected; the reason is in the tooltip). Visible in every mode. The camera counts as connected while the acquisition process that holds it is alive. zapmap has no link to the OBIS yet (only its gate line through the board), so that line shows a grey dot until laser control over USB is built.
+- Group "Hardware": one line each for the camera, the DAQ board and the OBIS laser, with a green dot (connected) or a red dot (not connected; the reason is in the tooltip). Visible in every mode. The camera counts as connected while the acquisition process that holds it is alive. The OBIS line shows a grey dot when no USB link is chosen (gate only), see section 8.10.
 - The Hardware group also holds the choice of device, right of each dot: Camera (Simulated or Prime 95B) and DAQ (Simulated or NI board). A change is used at once and remembered for the next start (`default_camera`, `hardware.board` in the configuration file). If the board cannot be opened the reason is shown in red under the rows. Both dropdowns and the Settings button are disabled during a recording.
 - One "Settings" button in the Hardware group opens the Settings window, with one tab per subject: General (save folder, stackID file, fiber set folder), Camera, Galvos and board, Opto laser, Fiber scan, and one tab per online analysis panel. OK and Apply apply only what was changed; Apply keeps the window open and shows the values really in use. There is no menu bar.
 - Scan mode shows a dashed crosshair at the middle of the live image. The camera region is always cut from the middle of the sensor, so this is the middle of the sensor for any region size. The "Fibers" page has a wide Park button under the fiber list.
 - Stopping Live or an experiment, and the end of an experiment, also switch the laser gate off and park the mirrors.
+
+### 8.10 OBIS laser over USB (18 December 2026; simulated only, OBIS commands not yet checked on the rig)
+
+- The OBIS USB cable is a virtual COM port. `engine/laser.py` has `ObisLaser` (pyserial), `SimulatedLaser` and `NoLaser` ("gate only", the old behavior). The laser lives in the acquisition process next to the board. All OBIS command strings are in `ObisLaser.COMMANDS`; `python -m zapmap.engine.obis_check COM5` lists the COM ports and prints the laser's raw answers to read-only questions, to check them on the rig.
+- USB is slow and not timed: it is used only between trials, for the state, the power setting and the emission. The light pulses stay timed by the gate line of the board; the laser stays in Digital mode with blanking.
+- Hardware group: the OBIS line has a dropdown (Gate only, Simulated, OBIS) and a real green or red dot; the reason for red is shown under the rows. Settings > Opto laser: the COM port, and the max power setting (read only).
+- Laser group: an "Emission" toggle, a power box in mW with a "Set power" button, and one line with the power setting and the measured output (which reads about 0 while the gate is closed).
+- `laser_max_power_mw` (block `hardware` of `config/zapmap.yaml`, default 1 mW) is the highest power setting zapmap may send. It is the laser's setting, not the power at the fiber tip. It is changed only in the file, while zapmap is closed. Higher values are refused, never clipped. On connect, a setting above it is lowered to it.
+- On connect zapmap checks that the device says "OBIS", switches the emission off, then reads the limits, the mode and auto-start. zapmap does not change the mode. The gate cannot open, and emission cannot be switched on, while the laser is not connected, not in a Digital mode (DIGITAL or DIGSO, which is "Digital:Power" in Coherent Connection), has its interlock open, reports a fault, or has a setting above the max (`Board.gate_check`). With "Gate only" the gate works as before.
+- The power cannot be changed while the gate is open.
+- The laser is read once a second by its own thread; a lost link turns the dot red, closes the gate, and a new connection (with emission off) is tried every 5 s.
+- Stop and the end of Live or an experiment close the gate and keep the emission on (so the next trial does not wait for the laser start-up delay). Closing the app, the window disappearing, a laser error and new laser settings also switch the emission off. If the acquisition process dies, the window closes the gate and switches the emission off itself (`emergency_laser_off`). The rescue window shows the gate and the emission.
 
 ## 9. Safety and reliability
 
@@ -359,7 +371,7 @@ A protocol with no conditions is a baseline-only recording. It runs from the sam
 ## 11. Open points
 
 1. Which NI board to buy or borrow (section 3.1).
-2. Laser power: over USB between trials, or through an analog output.
+2. Decided (18 December 2026): laser power over USB between trials (section 8.10).
 3. LED: always on, or switched with the exposure? Power set by a knob or by the software?
 4. Eye camera: which program records it, and how does it get the same stackID and start time?
 5. Does the software need to send or receive a start signal (the lab aux files have a "Shutter" channel for this)?

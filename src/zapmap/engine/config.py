@@ -23,8 +23,12 @@ _FILE_HEADER = """\
 # fiber_set_folder: where the named fiber sets (ROIs of a patch cable) are kept
 # fiber_set:      the fiber set that is loaded when the app starts
 # online_analysis: settings of the online analysis widgets, one block per widget
-# hardware:       NI board, galvo mirrors and laser gate (see engine/daq.py);
-#                 only values that differ from the defaults need to be here
+# hardware:       NI board, galvo mirrors, laser gate and laser USB link
+#                 (see engine/daq.py and engine/laser.py); only values that
+#                 differ from the defaults need to be here.
+#                 laser_max_power_mw: highest laser power setting zapmap may
+#                 send. Edit it only while zapmap is closed: the app writes
+#                 this file from what it holds in memory.
 """
 
 

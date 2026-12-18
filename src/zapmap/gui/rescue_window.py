@@ -11,7 +11,7 @@ import sys
 
 from PyQt6 import QtCore, QtWidgets
 
-from zapmap.engine.engine_process import KEY_VARIABLE, EngineLink, RemoteRecorder
+from zapmap.engine.engine_process import KEY_VARIABLE, EngineLink, RemoteBoard, RemoteLaser, RemoteRecorder
 from zapmap.gui import theme
 
 POLL_INTERVAL_MS = 500
@@ -28,6 +28,8 @@ class RescueWindow(QtWidgets.QWidget):
         super().__init__()
         self.link = link
         self.recorder = RemoteRecorder(link)
+        self.board = RemoteBoard(link)
+        self.laser = RemoteLaser(link)
         self.finished = False
         self.setWindowTitle("zapmap: recording continues")
         # Stay above other windows, so it is not overlooked.
@@ -48,6 +50,7 @@ class RescueWindow(QtWidgets.QWidget):
         self.frames_label = QtWidgets.QLabel()
         self.time_left_label = QtWidgets.QLabel()
         self.dropped_label = QtWidgets.QLabel()
+        self.laser_label = QtWidgets.QLabel()
         self.progress_bar = QtWidgets.QProgressBar()
         self.error_label = QtWidgets.QLabel()
         self.error_label.setWordWrap(True)
@@ -58,6 +61,7 @@ class RescueWindow(QtWidgets.QWidget):
         form.addRow("Frames saved", self.frames_label)
         form.addRow("Time left", self.time_left_label)
         form.addRow("Dropped frames", self.dropped_label)
+        form.addRow("Laser", self.laser_label)
 
         self.stop_button = QtWidgets.QPushButton("Stop recording now")
         self.stop_button.setObjectName("stopButton")
@@ -81,6 +85,22 @@ class RescueWindow(QtWidgets.QWidget):
         self.timer.start(POLL_INTERVAL_MS)
         self.update_status()
 
+    def laser_state_text(self):
+        """Gate and emission, as the acquisition process reports them."""
+        try:
+            gate_open = self.board.status()["laser_on"]
+            laser = self.laser.status()
+        except Exception as error:
+            return f"unknown ({error})"
+        text = f"gate {'OPEN' if gate_open else 'closed'}"
+        if laser["laser"] != "none":
+            if not laser["connected"]:
+                emission = "unknown (no USB link)"
+            else:
+                emission = "ON" if laser["emission_on"] else "off"
+            text += f", emission {emission}"
+        return text
+
     def update_status(self):
         try:
             status = self.recorder.status()
@@ -90,6 +110,7 @@ class RescueWindow(QtWidgets.QWidget):
             self.show_finished("Acquisition stopped", str(error))
             return
 
+        self.laser_label.setText(self.laser_state_text())
         saved = status["frames_saved"]
         planned = status["frames_planned"]
         self.stack_label.setText(str(status["stack_name"] or "-"))

@@ -12,13 +12,14 @@ higher priority, so the display can lag, hang or crash without costing a frame.
       .camera    (RemoteCamera)   <---->  Recorder (real object)
       .recorder  (RemoteRecorder)  local    acquisition thread + writer thread
       .board     (RemoteBoard)   connection board (galvo mirrors, laser gate)
+      .laser     (RemoteLaser)               laser over USB (power, emission)
 
 The window sends short commands over a local connection and gets answers back.
 The remote objects have the same methods as Camera and Recorder, so the window
 code does not care where the work is done.
 
 If the window disappears while a recording is running, the acquisition process
-first switches the laser off and parks the mirrors, then
+first closes the laser gate, switches the emission off and parks the mirrors, then
 goes on to the end of the recording. It starts a small "rescue window" (a
 program named by the window when it started the engine) that shows the progress
 and has a Stop button. Without a rescue window program, or when nothing is
@@ -47,7 +48,8 @@ from multiprocessing.connection import Client, Listener
 
 from zapmap.engine.calibration import FiberScan
 from zapmap.engine.camera import create_camera
-from zapmap.engine.daq import create_board
+from zapmap.engine.daq import create_board, emergency_gate_off
+from zapmap.engine.laser import create_laser, emergency_off
 from zapmap.engine.log import start_log_file
 from zapmap.engine.recording import Recorder, free_disk_gb
 
@@ -135,6 +137,7 @@ class EngineProcess:
         self.camera = RemoteCamera(self._link)
         self.recorder = RemoteRecorder(self._link, config)
         self.board = RemoteBoard(self._link)
+        self.laser = RemoteLaser(self._link)
         self.fiber_scan = RemoteFiberScan(self._link)
 
     def is_alive(self):
@@ -262,6 +265,39 @@ class RemoteBoard:
         return self._link.call("board", "status")
 
 
+class RemoteLaser:
+    """Same methods as Laser (engine/laser.py); the real laser lives in the acquisition process."""
+
+    def __init__(self, link):
+        self._link = link
+
+    def configure(self, hardware):
+        """Close the laser (emission off) and connect again with these hardware settings."""
+        return self._link.call("engine", "configure_laser", dict(hardware))
+
+    def set_emission(self, on):
+        return self._link.call("laser", "set_emission", bool(on))
+
+    def set_power_mw(self, power_mw):
+        return self._link.call("laser", "set_power_mw", float(power_mw))
+
+    def make_safe(self):
+        return self._link.call("laser", "make_safe")
+
+    def status(self):
+        return self._link.call("laser", "status")
+
+
+def emergency_laser_off(hardware):
+    """Close the gate and switch the emission off without the acquisition process.
+
+    For the window, when the acquisition process has died. Returns a text
+    saying what was done. Never raises.
+    """
+    notes = [emergency_gate_off(hardware), emergency_off(hardware)]
+    return " ".join(note for note in notes if note)
+
+
 class RemoteFiberScan:
     """Same methods as FiberScan (engine/calibration.py); it runs in the acquisition process."""
 
@@ -278,8 +314,8 @@ class RemoteFiberScan:
         return self._link.call("fiber_scan", "status")
 
 
-# Board commands that are still allowed while a fiber scan moves the mirrors.
-BOARD_COMMANDS_DURING_SCAN = ("status", "waveform_path")
+# Board and laser commands that are still allowed while a fiber scan runs.
+COMMANDS_DURING_SCAN = {"board": ("status", "waveform_path"), "laser": ("status",)}
 
 
 # --- the acquisition process -----------------------------------------------------
@@ -373,7 +409,14 @@ def main():
         board.open()
     except Exception:
         pass  # already logged; board.error says why
-    targets = {"camera": camera, "recorder": recorder, "board": board}
+    # The laser over USB. Same rule: if it cannot be reached, the reason is shown.
+    laser = create_laser(config.hardware)
+    try:
+        laser.open()
+    except Exception:
+        pass  # already logged; laser.error says why
+    board.gate_check = laser.gate_allowed  # the gate opens only if the laser is fine
+    targets = {"camera": camera, "recorder": recorder, "board": board, "laser": laser}
 
     # The simulated camera shows the fibers glow where the laser points.
     if hasattr(camera, "laser_spot"):
@@ -386,19 +429,58 @@ def main():
     fiber_scan = FiberScan(lambda: targets["board"], recorder, camera)
     targets["fiber_scan"] = fiber_scan
 
+    def make_board_safe():
+        """Stop a fiber scan, then laser gate off and mirrors parked.
+
+        This is what Stop and the end of Live or of an experiment do: the
+        emission stays on, so the next trial does not wait for the laser to start.
+        """
+        try:
+            fiber_scan.stop()
+        finally:
+            targets["board"].make_safe()
+
     def make_safe():
-        """Stop a fiber scan, then laser gate off and mirrors parked."""
-        fiber_scan.stop()
-        targets["board"].make_safe()
+        """As make_board_safe, and then emission off over USB.
+
+        For close, errors and the window disappearing. The gate goes first: it
+        is the fastest way to stop the light.
+        """
+        try:
+            make_board_safe()
+        finally:
+            targets["laser"].make_safe()
 
     def configure_board(hardware):
         """Close the board and open the one described by these settings."""
         fiber_scan.stop()
         targets["board"].close()
         targets["board"] = create_board(hardware)
+        targets["board"].gate_check = targets["laser"].gate_allowed
         targets["board"].open()
 
-    targets["engine"] = type("EngineCommands", (), {"configure_board": staticmethod(configure_board)})
+    def configure_laser(hardware):
+        """Close the gate, close the laser (emission off) and connect the one described by these settings."""
+        make_safe()
+        targets["laser"].close()
+        targets["laser"] = create_laser(hardware)
+        targets["board"].gate_check = targets["laser"].gate_allowed
+        targets["laser"].open()
+
+    def set_laser_power(power_mw):
+        """Laser power changes only between trials: never while the gate is open."""
+        if targets["board"].laser_on:
+            raise RuntimeError("Close the laser gate before changing the power.")
+        return targets["laser"].set_power_mw(power_mw)
+
+    targets["engine"] = type(
+        "EngineCommands",
+        (),
+        {
+            "configure_board": staticmethod(configure_board),
+            "configure_laser": staticmethod(configure_laser),
+        },
+    )
     rescue_windows_started = 0
     try:
         while True:
@@ -426,13 +508,17 @@ def main():
             target_name, attribute_name, arguments, keyword_arguments = command
             try:
                 if target_name == "board" and attribute_name == "make_safe":
+                    attribute = make_board_safe
+                elif target_name == "laser" and attribute_name == "make_safe":
                     attribute = make_safe
                 elif (
-                    target_name == "board"
+                    target_name in COMMANDS_DURING_SCAN
                     and fiber_scan.is_running()
-                    and attribute_name not in BOARD_COMMANDS_DURING_SCAN
+                    and attribute_name not in COMMANDS_DURING_SCAN[target_name]
                 ):
                     raise RuntimeError("A fiber scan is running. Stop it first.")
+                elif target_name == "laser" and attribute_name == "set_power_mw":
+                    attribute = set_laser_power
                 else:
                     attribute = getattr(targets[target_name], attribute_name)
                 if callable(attribute):
@@ -444,13 +530,23 @@ def main():
                 _send_answer(connection, "error", error)
             else:
                 _send_answer(connection, "ok", result)
+            finally:
+                # The laser link broke or a laser command failed: its state is
+                # unknown, so close the gate (and try emission off).
+                if targets["laser"].take_new_error():
+                    make_safe()
     finally:
         try:
             fiber_scan.stop()
-            targets["board"].close()  # laser off, mirrors parked
         finally:
-            recorder.close()  # stops acquisition, closes the files and the camera
-        listener.close()
+            try:
+                targets["board"].close()  # laser gate off, mirrors parked
+            finally:
+                try:
+                    targets["laser"].close()  # emission off
+                finally:
+                    recorder.close()  # stops acquisition, closes the files and the camera
+                    listener.close()
 
 
 if __name__ == "__main__":

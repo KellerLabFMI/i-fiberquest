@@ -49,6 +49,12 @@ HARDWARE_DEFAULTS = {
     "output_rate_hz": 10000,
     "max_frequency_hz": 200.0,
     "laser_gate_line": "",
+    # Laser over USB (engine/laser.py)
+    "laser": "none",
+    "laser_port": "",
+    # Highest power setting of the laser, in mW (the setting, not the power at
+    # the fiber tip). Only changed by editing config/zapmap.yaml.
+    "laser_max_power_mw": 1.0,
     # Fiber scan (engine/calibration.py)
     "scan_centre_x_v": 0.0,
     "scan_centre_y_v": 0.0,
@@ -72,7 +78,7 @@ def hardware_values(values=None):
 
 # The settings that belong to the laser and to the fiber scan. Each group has
 # its own settings window.
-LASER_SETTING_NAMES = ["laser_gate_line"]
+LASER_SETTING_NAMES = ["laser_gate_line", "laser", "laser_port", "laser_max_power_mw"]
 SCAN_SETTING_NAMES = [
     "scan_centre_x_v", "scan_centre_y_v", "scan_half_width_v",
     "scan_points", "scan_fine_points", "scan_frames_skipped",
@@ -106,6 +112,17 @@ def list_hardware_settings(values=None, group=None):
         Setting("output_rate_hz", "Waveform output rate", "int", v["output_rate_hz"], 100, 100000, unit="samples/s"),
         Setting("max_frequency_hz", "Fastest waveform allowed", "float", v["max_frequency_hz"], 0.1, 5000.0, unit="Hz"),
         Setting("laser_gate_line", "Laser gate line (empty: none)", "string", v["laser_gate_line"]),
+        # Chosen in the Hardware group of the window, not in the settings window.
+        Setting("laser", "Laser USB link", "choice", v["laser"], choices=["none", "simulated", "obis"], hidden=True),
+        Setting("laser_port", "OBIS COM port (for example COM5)", "string", v["laser_port"]),
+        Setting(
+            "laser_max_power_mw",
+            "Max power setting (edit config/zapmap.yaml)",
+            "float",
+            v["laser_max_power_mw"],
+            unit="mW",
+            read_only=True,
+        ),
         Setting("scan_centre_x_v", "Centre of the scan X", "float", v["scan_centre_x_v"], -MAX_GALVO_V, MAX_GALVO_V, unit="V"),
         Setting("scan_centre_y_v", "Centre of the scan Y", "float", v["scan_centre_y_v"], -MAX_GALVO_V, MAX_GALVO_V, unit="V"),
         Setting("scan_half_width_v", "Half width of the scan (±)", "float", v["scan_half_width_v"], 0.001, MAX_GALVO_V, unit="V"),
@@ -141,6 +158,11 @@ class Board:
         self._y_v = 0.0
         # While a waveform plays: (x array, y array, rate, time it started, description)
         self._waveform = None
+        # Asked before the gate opens: returns why it must stay closed, or "".
+        # The acquisition process sets it to the laser's gate_allowed. It is
+        # asked only when the gate opens; a timed gate waveform (protocols,
+        # later) must ask it too before it starts.
+        self.gate_check = None
 
     # --- open and close -----------------------------------------------------
 
@@ -244,6 +266,9 @@ class Board:
             return
         if not self.has_laser_gate():
             raise ValueError("No laser gate line is set (Settings > Opto laser).")
+        problem = self.gate_check() if self.gate_check is not None else ""
+        if problem:
+            raise RuntimeError(f"Laser gate not opened: {problem}")
         self._guarded(self._hw_laser_gate, True)
         self.laser_on = True
         log.info("Laser gate ON")
@@ -465,6 +490,28 @@ class NiBoard(Board):
         with self._nidaqmx.Task() as task:
             task.do_channels.add_do_chan(self._channel("laser_gate_line"))
             task.write(bool(on), auto_start=True)
+
+
+def emergency_gate_off(hardware):
+    """Write the laser gate line low without a Board object.
+
+    For the window, when the acquisition process has died: an NI digital line
+    keeps its last value after the process ends. Returns a text saying what
+    happened. Never raises.
+    """
+    values = hardware_values(hardware)
+    line = str(values["laser_gate_line"]).strip()
+    if values["board"] != "ni" or not line:
+        return ""
+    try:
+        import nidaqmx
+
+        with nidaqmx.Task() as task:
+            task.do_channels.add_do_chan(f"{values['device']}/{line}")
+            task.write(False, auto_start=True)
+        return "Laser gate closed."
+    except Exception as error:
+        return f"Could not close the laser gate: {error}"
 
 
 def create_board(hardware=None):

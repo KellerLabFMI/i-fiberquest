@@ -180,3 +180,45 @@ def test_board_commands_cross_the_process(engine):
     status = board.status()
     assert not status["open"] and status["error"]
     assert engine.camera.get_setting("frame_rate_hz") == 100
+
+
+def test_laser_commands_cross_the_process(engine):
+    laser = engine.laser
+    assert laser.status()["laser"] == "none"
+    laser.configure({"laser": "simulated", "laser_max_power_mw": 5.0})
+    status = laser.status()
+    assert status["connected"] and not status["emission_on"]
+    laser.set_power_mw(3.0)
+    with pytest.raises(ValueError, match="maximum"):
+        laser.set_power_mw(8.0)
+    laser.set_emission(True)
+    wait_for(lambda: laser.status()["emission_on"], timeout=3.0)
+
+    # Power changes only while the gate is closed.
+    engine.board.configure({"board": "simulated", "laser_gate_line": "port0/line0"})
+    engine.board.set_laser(True)
+    with pytest.raises(RuntimeError, match="gate"):
+        laser.set_power_mw(1.0)
+
+    # Stop closes the gate but keeps the emission; the laser's make_safe switches it off too.
+    engine.board.make_safe()
+    assert not engine.board.status()["laser_on"] and laser.status()["emission_on"]
+    laser.make_safe()
+    assert not laser.status()["emission_on"]
+
+
+def test_gate_stays_closed_while_the_laser_is_not_connected(engine):
+    # An OBIS on a port that does not exist: not connected.
+    with pytest.raises(RuntimeError):
+        engine.laser.configure({"laser": "obis", "laser_port": "COM_NONE"})
+    assert not engine.laser.status()["connected"]
+    # The check must survive a new board.
+    engine.board.configure({"board": "simulated", "laser_gate_line": "port0/line0"})
+    with pytest.raises(RuntimeError, match="not connected"):
+        engine.board.set_laser(True)
+    assert not engine.board.status()["laser_on"]
+    # Gate only (no USB link): the gate works as before.
+    engine.laser.configure({"laser": "none"})
+    engine.board.set_laser(True)
+    assert engine.board.status()["laser_on"]
+    engine.board.make_safe()

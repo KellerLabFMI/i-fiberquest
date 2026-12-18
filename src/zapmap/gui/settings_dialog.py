@@ -24,8 +24,11 @@ HARDWARE_TABS = [
     (
         "laser",
         "Opto laser",
-        "The gate line is a digital output of the NI board, for example port1/line0. "
-        "Leave it empty if the laser is not connected.",
+        "The gate line is a digital output of the NI board, for example port0/line0. "
+        "Leave it empty if the laser is not connected. The COM port is the one of the "
+        "OBIS USB cable (Device Manager > Ports); close OBIS Connection, which would hold it. "
+        "The max power setting can only be changed in config/zapmap.yaml, while zapmap is closed. "
+        "Changing the port connects the laser again with the emission off.",
     ),
     (
         "scan",

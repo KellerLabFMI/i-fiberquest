@@ -1,10 +1,10 @@
 """Main window.
 
 Left panel (always there): Acquisition (Live and Experiment, which turn into
-Stop while they run, and the experiment length), Laser (gate and Park), and the
-status at the bottom.
+Stop while they run, and the experiment length), Laser (gate, Park, and with a
+USB link the emission and the power), Hardware, and the status at the bottom.
 Right of it: Image mode, Scan mode or Trace mode, each with its own right panel.
-There is no menu bar. The camera and the board are chosen in the Hardware group
+There is no menu bar. The camera, the board and the laser are chosen in the Hardware group
 of the left panel; all other settings are behind its Settings button.
 
 The window only shows what the engine reports and sends commands to it.
@@ -17,7 +17,8 @@ from zapmap.engine.calibration import result_for_pii
 from zapmap.engine.camera import CAMERA_NAMES
 from zapmap.engine.config import save_config
 from zapmap.engine.daq import BOARD_NAMES, hardware_values
-from zapmap.engine.engine_process import EngineProcess
+from zapmap.engine.engine_process import EngineProcess, emergency_laser_off
+from zapmap.engine.laser import LASER_NAMES
 from zapmap.gui import theme
 from zapmap.gui.image_view import ImageView
 from zapmap.gui.path_label import PathLabel
@@ -35,6 +36,10 @@ DEFAULT_EXPERIMENT_FRAMES = 15000
 # Names shown in the Hardware group. One not listed here is shown by its engine name.
 CAMERA_LABELS = {"simulated": "Simulated", "prime95b": "Prime 95B"}
 BOARD_CHOICE_LABELS = {"simulated": "Simulated", "ni": "NI board"}
+LASER_CHOICE_LABELS = {"none": "Gate only (no USB)", "simulated": "Simulated", "obis": "OBIS (USB)"}
+# Hardware settings that belong to the laser's USB link. A change of one of
+# these connects the laser again; a change of any other connects the board again.
+LASER_USB_SETTINGS = ("laser", "laser_port", "laser_max_power_mw")
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -48,8 +53,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.camera_name = camera_name
         self.recorder = engine.recorder
         self.board = engine.board
+        self.laser = engine.laser
         self.fiber_scan = engine.fiber_scan
         self.board_status = None
+        self.laser_status = None
+        self.engine_loss_handled = False  # the laser was switched off after the process died
+        self.power_spin_filled = False  # the power box shows the laser's setting once after connecting
         self.poll_count = 0
         self.last_frame = None
         self.is_recording = False
@@ -145,6 +154,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self.park_button.setMinimumHeight(40)
         self.park_button.setToolTip("Stop any scan and send the mirrors to the park position")
         self.park_button.clicked.connect(self.park_mirrors)
+        # Over USB: emission on/off and the power setting.
+        self.emission_button = QtWidgets.QPushButton()
+        self.emission_button.setCheckable(True)
+        self.emission_button.setToolTip(
+            "Switch the laser emission on or off over USB. Light comes out only while the gate is open."
+        )
+        self.emission_button.clicked.connect(self.toggle_emission)
+        self.power_spin = QtWidgets.QDoubleSpinBox()
+        self.power_spin.setDecimals(2)
+        self.power_spin.setSuffix(" mW")
+        self.power_spin.setToolTip("Laser power setting (not the power at the fiber tip)")
+        self.set_power_button = QtWidgets.QPushButton("Set power")
+        self.set_power_button.setToolTip("Send the power to the laser. Not allowed while the gate is open.")
+        self.set_power_button.clicked.connect(self.set_laser_power)
+        self.power_label = QtWidgets.QLabel()
+        self.power_label.setObjectName("dimLabel")
+        self.power_label.setWordWrap(True)
         self.laser_note = QtWidgets.QLabel()
         self.laser_note.setObjectName("dimLabel")
         self.laser_note.setWordWrap(True)
@@ -165,8 +191,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self.board_combo.findData(hardware_values(self.config.hardware)["board"])
         )
         self.board_combo.activated.connect(self.choose_board)
-        self.obis_status_label = QtWidgets.QLabel("not linked to zapmap yet")
-        self.obis_status_label.setObjectName("dimLabel")
+        self.laser_combo = QtWidgets.QComboBox()
+        for name in LASER_NAMES:
+            self.laser_combo.addItem(LASER_CHOICE_LABELS.get(name, name), name)
+        self.laser_combo.setCurrentIndex(
+            self.laser_combo.findData(hardware_values(self.config.hardware)["laser"])
+        )
+        self.laser_combo.activated.connect(self.choose_laser)
         self.hardware_note = QtWidgets.QLabel()  # why a device is not connected
         self.hardware_note.setWordWrap(True)
         theme.set_style_flag(self.hardware_note, "warning", True)
@@ -181,7 +212,7 @@ class MainWindow(QtWidgets.QMainWindow):
             (
                 ("Camera", self.camera_dot, self.camera_combo),
                 ("DAQ", self.board_dot, self.board_combo),
-                ("OBIS", self.obis_dot, self.obis_status_label),
+                ("OBIS", self.obis_dot, self.laser_combo),
             )
         ):
             hardware_grid.addWidget(QtWidgets.QLabel(label), row, 0)
@@ -190,19 +221,16 @@ class MainWindow(QtWidgets.QMainWindow):
         hardware_grid.addWidget(self.hardware_note, 3, 0, 1, 3)
         hardware_grid.addWidget(self.settings_button, 4, 0, 1, 3)
         hardware_grid.setColumnStretch(2, 1)
-        # zapmap does not talk to the laser itself yet; it only switches its gate.
-        self.show_connection(
-            self.obis_dot, None,
-            "zapmap does not control the OBIS over USB yet. Only the gate line is switched, "
-            "through the DAQ board.",
-        )
-        self.obis_status_label.setToolTip(self.obis_dot.toolTip())
 
         laser_box = QtWidgets.QGroupBox("Laser")
         laser_layout = QtWidgets.QGridLayout(laser_box)
         laser_layout.addWidget(self.laser_button, 0, 0)
         laser_layout.addWidget(self.park_button, 0, 1)
-        laser_layout.addWidget(self.laser_note, 1, 0, 1, 2)
+        laser_layout.addWidget(self.emission_button, 1, 0, 1, 2)
+        laser_layout.addWidget(self.power_spin, 2, 0)
+        laser_layout.addWidget(self.set_power_button, 2, 1)
+        laser_layout.addWidget(self.power_label, 3, 0, 1, 2)
+        laser_layout.addWidget(self.laser_note, 4, 0, 1, 2)
         laser_layout.setColumnStretch(0, 2)
         laser_layout.setColumnStretch(1, 1)
 
@@ -299,14 +327,20 @@ class MainWindow(QtWidgets.QMainWindow):
         if new_name == self.camera_name:
             return
 
-        self.recorder.stop()
+        # The new process needs the laser's COM port: release it first (emission off).
+        hardware = hardware_values(self.config.hardware)
+        if self.engine.is_alive():
+            self.recorder.stop()
+            self.release_laser_port(hardware)
         try:
             new_engine = EngineProcess(new_name, self.config, RESCUE_WINDOW_MODULE)
         except Exception as error:
             # For example the camera driver is not installed. Keep the old camera.
             QtWidgets.QMessageBox.warning(self, "Camera", str(error))
             self.camera_combo.setCurrentIndex(self.camera_combo.findData(self.camera_name))
-            self.update_status()
+            if self.engine.is_alive():
+                self.connect_laser()
+                self.update_status()
             return
 
         self.engine.close()  # also closes the old camera
@@ -317,7 +351,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.save_settings()
         self.recorder = new_engine.recorder
         self.board = new_engine.board
+        self.laser = new_engine.laser
         self.fiber_scan = new_engine.fiber_scan
+        self.engine_loss_handled = False
+        self.power_spin_filled = False
+        self.set_engine_controls_enabled(True)
         self.scan_view.set_engine(self.board, self.fiber_scan)
         self.last_frame = None
         self.image_view.set_saturation_level(self.camera.max_value)
@@ -394,7 +432,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if changes["hardware"]:
             self.config.hardware.update(changes["hardware"])
             self.save_settings()
-            self.connect_board()
+            if any(name not in LASER_USB_SETTINGS for name in changes["hardware"]):
+                self.connect_board()
+            if any(name in LASER_USB_SETTINGS for name in changes["hardware"]):
+                self.connect_laser()
         for widget in self.trace_view.bottom_widgets:
             values = changes["online_analysis"].get(widget.settings_name)
             if values:
@@ -415,6 +456,32 @@ class MainWindow(QtWidgets.QMainWindow):
             self.board.configure(hardware_values(self.config.hardware))
         except Exception as error:
             QtWidgets.QMessageBox.warning(self, "DAQ board", str(error))
+
+    def connect_laser(self):
+        """Close the gate, switch the emission off and connect the laser with the settings as they are now."""
+        try:
+            self.laser.configure(hardware_values(self.config.hardware))
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "Laser", str(error))
+
+    def release_laser_port(self, hardware):
+        """Emission off and the COM port closed, so that another process can open it."""
+        if hardware["laser"] == "none":
+            return
+        try:
+            self.laser.configure(dict(hardware, laser="none"))
+        except Exception:
+            pass  # the process may be gone; the port is then free anyway
+
+    def choose_laser(self, index):
+        """The OBIS dropdown in the Hardware group: gate only, simulated or OBIS over USB."""
+        name = self.laser_combo.itemData(index)
+        if name == hardware_values(self.config.hardware)["laser"]:
+            return
+        self.config.hardware["laser"] = name
+        self.save_settings()
+        self.connect_laser()
+        self.update_board_status()
 
     def choose_board(self, index):
         """The DAQ dropdown in the Hardware group: simulated board or NI board."""
@@ -476,6 +543,20 @@ class MainWindow(QtWidgets.QMainWindow):
             self.board.set_laser(on)
         except Exception as error:
             QtWidgets.QMessageBox.warning(self, "Laser", str(error))
+        self.update_board_status()
+
+    def toggle_emission(self, on):
+        try:
+            self.laser.set_emission(on)
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "Laser", str(error))
+        self.update_board_status()
+
+    def set_laser_power(self):
+        try:
+            self.laser.set_power_mw(self.power_spin.value())
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "Laser power", str(error))
         self.update_board_status()
 
     def park_mirrors(self):
@@ -562,6 +643,9 @@ class MainWindow(QtWidgets.QMainWindow):
     # ----- polling -----
 
     def poll_engine(self):
+        if not self.engine.is_alive():
+            self.on_engine_lost()
+            return
         frame = self.recorder.latest_frame()
         # The display may skip frames. Do nothing if this frame is already shown.
         if frame is not None and frame is not self.last_frame:
@@ -583,9 +667,37 @@ class MainWindow(QtWidgets.QMainWindow):
             self.update_board_status()
         self.update_status()
 
+    def on_engine_lost(self):
+        """The acquisition process has ended without being asked. It can no
+        longer switch the laser off, so do it from here, once."""
+        if self.engine_loss_handled:
+            return
+        self.engine_loss_handled = True
+        note = emergency_laser_off(self.config.hardware)
+        self.show_connection(self.camera_dot, False, CAMERA_LABELS.get(self.camera_name, self.camera_name))
+        # Every control that talks to the process would now fail. Only the
+        # camera dropdown stays: choosing a camera starts a new process.
+        self.set_engine_controls_enabled(False)
+        QtWidgets.QMessageBox.critical(
+            self,
+            "Acquisition process ended",
+            "The acquisition process has ended unexpectedly. " + (note or "")
+            + " Choose the camera again in the Hardware group, or restart zapmap.",
+        )
+
+    def set_engine_controls_enabled(self, enabled):
+        """Enable or disable every control that sends a command to the acquisition process."""
+        for widget in (
+            self.live_button, self.experiment_button, self.laser_button, self.park_button,
+            self.emission_button, self.power_spin, self.set_power_button,
+            self.settings_button, self.board_combo, self.laser_combo,
+        ):
+            widget.setEnabled(enabled)
+
     def update_board_status(self):
-        """Show what the board reports: in scan mode, and the laser state in the left panel."""
+        """Show what the board and the laser report: in scan mode, and in the left panel."""
         self.board_status = self.board.status()
+        self.laser_status = self.laser.status()
         self.scan_view.show_status(self.board_status)
         self.scan_view.show_fiber_scan(self.fiber_scan.status())
         status = self.board_status
@@ -594,22 +706,78 @@ class MainWindow(QtWidgets.QMainWindow):
         self.laser_button.setText("Laser gate ON" if laser_on else "Laser gate off")
         self.laser_button.setEnabled(status["open"] and (status["has_laser_gate"] or laser_on))
         self.park_button.setEnabled(status["open"])
+        laser = self.laser_status
+        notes = []
         if not status["open"]:
-            self.laser_note.setText("The board is not connected.")
+            notes.append("The board is not connected.")
         elif not status["has_laser_gate"]:
-            self.laser_note.setText("No gate line set (Settings > Opto laser).")
-        else:
-            self.laser_note.setText("")
+            notes.append("No gate line set (Settings > Opto laser).")
+        if laser["connected"] and laser["gate_problem"]:
+            notes.append(f"Gate stays closed: {laser['gate_problem']}")
+        if laser["connected"] and laser["auto_start"]:
+            notes.append("The laser has auto-start ON: it emits at power-up without zapmap.")
+        self.laser_note.setText("\n".join(notes))
         self.laser_note.setVisible(self.laser_note.text() != "")
+        self.show_laser_controls(laser, status["laser_on"])
 
         self.show_connection(self.board_dot, status["open"], status["board"])
         self.show_connection(
             self.camera_dot, self.engine.is_alive(), CAMERA_LABELS.get(self.camera_name, self.camera_name)
         )
-        note = "" if status["open"] else f"DAQ not connected: {status['error']}"
+        if laser["laser"] == "none":
+            self.show_connection(
+                self.obis_dot, None,
+                "No USB link to the laser: only the gate line is switched, through the DAQ board",
+            )
+        else:
+            self.show_connection(self.obis_dot, laser["connected"], laser["identity"] or laser["label"])
+        hardware_notes = []
+        if not status["open"]:
+            hardware_notes.append(f"DAQ not connected: {status['error']}")
+        if laser["laser"] != "none" and not laser["connected"]:
+            hardware_notes.append(f"Laser not connected: {laser['error']}")
+        note = "\n".join(hardware_notes)
         if self.hardware_note.text() != note:
             self.hardware_note.setText(note)
             self.hardware_note.setVisible(note != "")
+
+    def show_laser_controls(self, laser, gate_open):
+        """Emission button, power box and power line. Hidden without a USB link."""
+        usb = laser["laser"] != "none"
+        for widget in (self.emission_button, self.power_spin, self.set_power_button, self.power_label):
+            widget.setVisible(usb)
+        if not usb:
+            return
+        connected = laser["connected"]
+        if not connected:
+            text = "Emission unknown (no USB link)"
+        elif laser["emission_on"]:
+            text = "Emission ON"
+        elif laser["starting"]:
+            text = "Emission starting..."
+        else:
+            text = "Emission off"
+        self.emission_button.setText(text)
+        self.emission_button.setChecked(connected and (laser["emission_on"] or laser["starting"]))
+        self.emission_button.setEnabled(connected)
+        self.power_spin.setMaximum(laser["max_power_mw"])
+        # Show the laser's own setting once after connecting, so "Set power"
+        # without editing does not send 0 mW.
+        if not connected:
+            self.power_spin_filled = False
+        elif not self.power_spin_filled:
+            self.power_spin.setValue(laser["power_setpoint_mw"])
+            self.power_spin_filled = True
+        # Power changes only between trials: not while the gate is open.
+        self.set_power_button.setEnabled(connected and not gate_open)
+        self.power_spin.setEnabled(connected and not gate_open)
+        if connected:
+            self.power_label.setText(
+                f"Setting {laser['power_setpoint_mw']:.2f} mW (max {laser['max_power_mw']:g}), "
+                f"measured {laser['power_output_mw']:.2f} mW (only while the gate is open)"
+            )
+        else:
+            self.power_label.setText("")
 
     def show_connection(self, dot, connected, tooltip=""):
         """One dot of the Hardware group: green (connected), red (not connected)
@@ -673,7 +841,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.live_button.setEnabled(not recording)
         self.experiment_button.setEnabled(recording or not running)
         self.frames_spin.setEnabled(not recording)
-        for widget in (self.settings_button, self.camera_combo, self.board_combo):
+        for widget in (self.settings_button, self.camera_combo, self.board_combo, self.laser_combo):
             widget.setEnabled(not recording)
 
         if recording != self.is_recording:
