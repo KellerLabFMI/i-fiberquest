@@ -435,12 +435,13 @@ Each color means one thing everywhere. All of them are set in `gui/theme.py`.
 - Grey: idle buttons, the chosen mode tab, switched-on panels, selected rows, disabled controls, unknown state. The RECORDING indicator is a light box with dark text (not red, because red means stop).
 - ROI and trace colors are data colors and stand outside this rule.
 
-### 8.12 Full frame in Live, ROI positions and ROI lock (Decided, 18 December 2026; not built)
+### 8.12 Full frame in Live, ROI positions and ROI lock (Decided and built 18 December 2026; simulated camera only)
 
 - Full frame: a small toggle button beside Live in the Acquisition group. Live only, for alignment. The camera restarts with the whole sensor (1200 x 1200) and the recipe exposure; the switch takes about a second. A dashed rectangle marks the recipe region and the fiber ROIs are drawn at their true place. While it is on, the recipe line reads "Full frame 1200 x 1200". Pressing Experiment switches it off; it is disabled during an experiment and off at every start of the app.
 - ROIs are visible and can be edited in both views, in Live and during an experiment as before.
 - ROI positions: a fiber set file holds sensor pixels, so the same set is correct in the recipe region and in full frame. The ROI file saved with each recording holds pixels of the saved movie (pixel 0, 0 is the first pixel of the `.pid`), so the analysis needs nothing else. The app converts at the start of each recording; the `.pii` holds the region and binning. A ROI partly outside the recorded region stops the start, with its name in the message. This settles open point 20.
 - ROI lock: after a successful "Find fibers" the ROIs are locked (no move, rename, add or delete) and a lock button in the ROI list shows it. Unlocking is allowed but marks the fiber scan as out of date; a protocol with stimulation then refuses to start until a new scan. ROIs are also locked during every experiment.
+- As built: the Full frame button is right of Live. Fiber set files start with the line `# positions in sensor pixels`; older sets without it are loaded as they are (image pixels) and should be saved again once. While the ROIs are locked after a fiber scan, a button "Unlock the ROIs" is shown under the ROI list. Loading another fiber set is also not possible while locked.
 
 ## 9. Safety and reliability
 

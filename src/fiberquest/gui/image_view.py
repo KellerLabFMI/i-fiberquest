@@ -28,6 +28,8 @@ class ImageView(QtWidgets.QWidget):
     roi_colors_changed = QtCore.pyqtSignal()
     # Sent when another fiber set is in use: its name, "" for none.
     fiber_set_changed = QtCore.pyqtSignal(str)
+    # The user unlocked the ROIs that were locked after a fiber scan.
+    scan_lock_released = QtCore.pyqtSignal()
 
     def __init__(self, fiber_set_folder=None):
         super().__init__()
@@ -42,7 +44,12 @@ class ImageView(QtWidgets.QWidget):
         # on the image).
         self.circles = []
         self.selected_circle = None
-        self.locked = False
+        self.locked = False  # no ROI can be changed: a recording runs or a fiber scan was done
+        self.recording_locked = False
+        self.scan_locked = False
+        # Corner of the camera region on the sensor and the binning: (x, y, binning).
+        # Fiber sets are kept in sensor pixels; None keeps them in image pixels.
+        self.region = None
         self.saturation_level = 65535
 
         # Image
@@ -53,6 +60,13 @@ class ImageView(QtWidgets.QWidget):
         self.image_item = pg.ImageItem(axisOrder="row-major")
         self.image_item.setPos(-0.5, -0.5)  # pixel centres on whole numbers
         self.image_plot.addItem(self.image_item)
+        # In full frame: the region an experiment records, as a dashed rectangle.
+        self.recorded_region_item = QtWidgets.QGraphicsRectItem()
+        self.recorded_region_item.setPen(
+            pg.mkPen(theme.ACTIVE_THEME.plot_axis, width=1, style=QtCore.Qt.PenStyle.DashLine)
+        )
+        self.recorded_region_item.setVisible(False)
+        self.image_plot.addItem(self.recorded_region_item)
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -138,6 +152,14 @@ class ImageView(QtWidgets.QWidget):
         )
         self.modified_label.setVisible(False)
         theme.set_style_flag(self.modified_label, "warning", True)
+        # Shown while the ROIs are locked after a fiber scan.
+        self.unlock_button = QtWidgets.QPushButton("Unlock the ROIs")
+        self.unlock_button.setToolTip(
+            "The ROIs are locked because the fiber scan was made with them. After unlocking, "
+            "'Find fibers' has to be run again before a protocol can start."
+        )
+        self.unlock_button.setVisible(False)
+        self.unlock_button.clicked.connect(self.release_scan_lock)
         self.move_all_check = QtWidgets.QCheckBox("Move together")
         self.move_all_check.setToolTip("Dragging one ROI moves all of them by the same amount")
         theme.set_button_icon(self.add_button, "plus")
@@ -171,6 +193,7 @@ class ImageView(QtWidgets.QWidget):
         roi_layout.addLayout(note_row)
         roi_layout.addWidget(self.roi_list, stretch=1)
         roi_layout.addLayout(button_row)
+        roi_layout.addWidget(self.unlock_button)
 
         panel, layout = theme.make_side_panel()
         layout.addWidget(contrast_box)
@@ -259,6 +282,36 @@ class ImageView(QtWidgets.QWidget):
         theme.set_style_flag(self.saturation_label, "warning", brightest >= self.saturation_level)
 
     # ----- ROIs -----
+
+    def set_region(self, region):
+        """Tell the view which camera region its image shows: (x, y, binning) on the sensor."""
+        self.region = region
+
+    def move_rois(self, rois):
+        """Show the same ROIs at new image positions (the camera region changed).
+
+        The ROIs stay on the same place of the sensor, so the fiber set does
+        not count as changed.
+        """
+        modified = self.modified
+        self.set_rois(rois)
+        self.set_modified(modified)
+
+    def show_recorded_region(self, rectangle):
+        """Draw the region an experiment records: (x, y, width, height) in image pixels, or None."""
+        self.recorded_region_item.setVisible(rectangle is not None)
+        if rectangle is not None:
+            x, y, width, height = rectangle
+            self.recorded_region_item.setRect(x - 0.5, y - 0.5, width, height)
+
+    def rois_outside(self, width, height):
+        """Names of the ROIs that are not fully inside an image of this size."""
+        return [
+            roi.name
+            for roi in self.get_rois()
+            if roi.x - roi.radius < -0.5 or roi.y - roi.radius < -0.5
+            or roi.x + roi.radius > width - 0.5 or roi.y + roi.radius > height - 0.5
+        ]
 
     def get_rois(self):
         """Return the circles as a list of engine Roi objects."""
@@ -459,8 +512,25 @@ class ImageView(QtWidgets.QWidget):
     # ----- lock while recording -----
 
     def set_locked(self, locked):
+        """Lock the ROIs while a recording runs."""
+        self.recording_locked = locked
+        self.apply_locks()
+
+    def set_scan_locked(self, locked):
+        """Lock the ROIs after a fiber scan: the laser aim belongs to these ROIs."""
+        self.scan_locked = locked
+        self.apply_locks()
+
+    def release_scan_lock(self):
+        self.set_scan_locked(False)
+        self.scan_lock_released.emit()
+
+    def apply_locks(self):
         """Locked ROIs cannot be moved, resized, added, renamed or deleted."""
+        locked = self.recording_locked or self.scan_locked
         self.locked = locked
+        self.unlock_button.setVisible(self.scan_locked)
+        self.unlock_button.setEnabled(not self.recording_locked)
         for circle in self.circles:
             self.apply_lock(circle)
         self.roi_list.editable_names = not locked
@@ -536,7 +606,7 @@ class ImageView(QtWidgets.QWidget):
     def open_fiber_set(self, name):
         """Load a saved set and show its ROIs. Returns True if it worked."""
         try:
-            rois = fiber_sets.load_fiber_set(self.fiber_set_folder, name)
+            rois = fiber_sets.load_fiber_set(self.fiber_set_folder, name, self.region)
         except (OSError, ValueError, KeyError) as error:
             QtWidgets.QMessageBox.warning(self, "Fiber set", f"Could not load '{name}': {error}")
             self.refresh_fiber_set_combo()
@@ -589,7 +659,7 @@ class ImageView(QtWidgets.QWidget):
 
     def write_fiber_set(self, name):
         try:
-            fiber_sets.save_fiber_set(self.fiber_set_folder, name, self.get_rois())
+            fiber_sets.save_fiber_set(self.fiber_set_folder, name, self.get_rois(), self.region)
         except (OSError, ValueError) as error:
             QtWidgets.QMessageBox.warning(self, "Fiber set", str(error))
             return

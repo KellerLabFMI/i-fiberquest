@@ -143,9 +143,14 @@ def write_pii(
 _ROI_COLUMNS = ["name", "x", "y", "radius", "is_background", "color", "number"]
 
 
-def save_rois(path, rois):
-    """Write ROIs as a CSV text file with the header name,x,y,radius,is_background,color,number."""
+def save_rois(path, rois, comment=None):
+    """Write ROIs as a CSV text file with the header name,x,y,radius,is_background,color,number.
+
+    comment: an optional first line, written after "# " (fiber sets use it).
+    """
     with open(path, "w", newline="", encoding="utf-8") as f:
+        if comment:
+            f.write(f"# {comment}\n")
         writer = csv.writer(f)
         writer.writerow(_ROI_COLUMNS)
         for roi in rois:
@@ -162,7 +167,8 @@ def load_rois(path):
     """
     rois = []
     with open(path, "r", newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
+        # Lines that start with # are comments.
+        for row in csv.DictReader(line for line in f if not line.startswith("#")):
             rois.append(
                 Roi(
                     name=row["name"],

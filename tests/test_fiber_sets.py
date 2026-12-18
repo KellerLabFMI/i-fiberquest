@@ -36,3 +36,23 @@ def test_bad_names_are_refused(tmp_path):
     for name in ["", "  ", "a/b", "..\\x", ".hidden", "what?"]:
         with pytest.raises(ValueError):
             fiber_sets.save_fiber_set(tmp_path, name, ROIS)
+
+
+def test_sets_are_kept_in_sensor_pixels(tmp_path):
+    # Drawn on the 160 x 400 region in the middle of a 1200 x 1200 sensor.
+    recorded = (400, 520, 1)
+    fiber_sets.save_fiber_set(tmp_path, "cable", ROIS, region=recorded)
+    in_file = fiber_sets.load_fiber_set(tmp_path, "cable")
+    assert (in_file[0].x, in_file[0].y, in_file[0].radius) == (410, 540, 5)
+    # The same set on the same region, and on the full frame.
+    assert fiber_sets.load_fiber_set(tmp_path, "cable", region=recorded) == ROIS
+    full = fiber_sets.load_fiber_set(tmp_path, "cable", region=(0, 0, 1))
+    assert (full[0].x, full[0].y) == (410, 540)
+    # With 2 x 2 binning everything is half as large.
+    binned = fiber_sets.load_fiber_set(tmp_path, "cable", region=(400, 520, 2))
+    assert (binned[0].x, binned[0].y, binned[0].radius) == (5, 10, 2.5)
+
+
+def test_older_sets_without_the_note_load_as_they_are(tmp_path):
+    fiber_sets.save_fiber_set(tmp_path, "old", ROIS)
+    assert fiber_sets.load_fiber_set(tmp_path, "old", region=(400, 520, 1)) == ROIS

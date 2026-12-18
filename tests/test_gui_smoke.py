@@ -103,6 +103,28 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert len(x) == 20
         assert trace_view.bottom_combo.currentText() == "Trigger-aligned traces"
 
+        # Full frame: Live shows the whole sensor, the ROIs stay on the same sensor place,
+        # and the fiber set does not count as changed by this.
+        window.image_mode_button.click()
+        before = image_view.get_rois()[0]
+        was_modified = image_view.modified
+        window.full_frame_button.click()
+        process_events_for(app, 1.0)
+        assert image_view.image_item.image.shape == (1200, 1200)
+        assert window.recipe_label.text() == "Full frame 1200 x 1200"
+        moved = image_view.get_rois()[0]
+        assert (moved.x - before.x, moved.y - before.y) == (400, 520)
+        assert image_view.recorded_region_item.isVisible()
+        assert image_view.recorded_region_item.rect().width() == 400
+        assert image_view.modified == was_modified
+        window.full_frame_button.click()
+        process_events_for(app, 1.0)
+        assert image_view.image_item.image.shape == (160, 400)
+        back = image_view.get_rois()[0]
+        assert (back.x, back.y) == (before.x, before.y)
+        assert not image_view.recorded_region_item.isVisible()
+        window.trace_mode_button.click()
+
         # While Live runs its button reads "Stop" and Experiment is disabled.
         assert window.live_button.text().strip() == "Stop" and not window.experiment_button.isEnabled()
         window.live_button.click()
@@ -110,8 +132,13 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert window.live_button.text().strip() == "Live" and window.experiment_button.isEnabled()
         assert not window.recorder.status()["running"]
 
-        # Experiment of 40 frames: it ends by itself.
+        # Experiment of 40 frames: it ends by itself. Pressed in full frame, it
+        # goes back to the region of the recipe first.
+        window.full_frame_button.click()
+        assert window.camera.get_setting("roi_height") == 1200
         window.experiment_button.click()
+        assert not window.full_frame_button.isChecked()
+        assert window.camera.get_setting("roi_height") == 160
         process_events_for(app, 0.3)
         status = window.recorder.status()
         assert status["recording"], status
@@ -289,6 +316,25 @@ def test_gui_runs_a_protocol_after_a_fiber_scan(tmp_path):
         assert wait_until(lambda: not engine.fiber_scan.status()["running"], 60)
         found = [fiber["found"] for fiber in engine.fiber_scan.status()["result"]["fibers"]]
         assert found == [True, True]
+
+        # The fiber scan locks the ROIs. Unlocking marks the scan as out of date,
+        # and a protocol is then refused until the next scan.
+        image_view = window.image_view
+        assert wait_until(lambda: image_view.scan_locked, 5)
+        assert not image_view.circles[0].translatable and image_view.unlock_button.isVisible()
+        image_view.unlock_button.click()
+        assert image_view.circles[0].translatable and window.scan_out_of_date
+        messages = []
+        real_warning = QtWidgets.QMessageBox.warning
+        QtWidgets.QMessageBox.warning = staticmethod(lambda *arguments: messages.append(arguments[2]))
+        try:
+            assert window.start_protocol("short") is False
+        finally:
+            QtWidgets.QMessageBox.warning = real_warning
+        assert "Find fibers" in messages[0] and not window.recorder.status()["recording"]
+        engine.fiber_scan.start()
+        assert wait_until(lambda: not engine.fiber_scan.status()["running"], 60)
+        assert wait_until(lambda: image_view.scan_locked and not window.scan_out_of_date, 5)
         window.live_button.click()
         assert wait_until(lambda: not window.recorder.status()["running"], 5)
         engine.laser.set_emission(True)  # Stop does not switch the emission off, but be sure

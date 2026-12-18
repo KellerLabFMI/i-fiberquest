@@ -76,6 +76,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.is_recording = False
         self.experiment_running = False  # an experiment we started and have not tidied up
         self.protocol_running = False  # the experiment that runs has a protocol
+        # The ROIs were unlocked after the fiber scan: its laser aim may be wrong now.
+        self.scan_out_of_date = False
         self.planned_frames = None  # length of the current or last experiment
 
         self.image_view = ImageView(config.fiber_set_folder)
@@ -83,6 +85,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.scan_view = ScanView(self.board, self.fiber_scan)
         self.protocol_view = ProtocolView(config.protocol_folder, self.max_laser_power_mw())
         self.image_view.rois_changed.connect(self.on_rois_changed)
+        self.scan_view.scan_finished.connect(self.on_scan_finished)
+        self.image_view.scan_lock_released.connect(self.on_scan_lock_released)
         self.protocol_view.protocols_changed.connect(self.refresh_protocol_combo)
         # A color picked in trace mode goes to the image view, which owns the ROIs.
         self.trace_view.roi_color_picked.connect(self.image_view.set_roi_color)
@@ -137,6 +141,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.live_button.setToolTip("Show the camera without saving")
         self.experiment_button.setToolTip("Save a recording of the length below")
         self.live_button.clicked.connect(self.toggle_live)
+        # Live only: look at the whole sensor, for alignment.
+        self.full_frame_button = QtWidgets.QPushButton("Full frame")
+        self.full_frame_button.setCheckable(True)
+        self.full_frame_button.setToolTip(
+            "Live only: show the whole sensor, to align the fibers. "
+            "The dashed rectangle is the region an experiment records."
+        )
+        self.full_frame_button.clicked.connect(self.toggle_full_frame)
         self.experiment_button.clicked.connect(self.toggle_experiment)
         self.button_looks = {}  # button -> what it shows now, to redraw only on a change
 
@@ -165,7 +177,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
         acquisition_box = QtWidgets.QGroupBox("Acquisition")
         acquisition_layout = QtWidgets.QVBoxLayout(acquisition_box)
-        acquisition_layout.addWidget(self.live_button)
+        live_row = QtWidgets.QHBoxLayout()
+        live_row.addWidget(self.live_button, stretch=1)
+        live_row.addWidget(self.full_frame_button)
+        acquisition_layout.addLayout(live_row)
         acquisition_layout.addWidget(self.protocol_combo)
         acquisition_layout.addWidget(self.experiment_button)
         acquisition_layout.addLayout(length_row)
@@ -459,6 +474,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 QtWidgets.QMessageBox.warning(self, "Camera settings", str(error))
                 break
         self.keep_rois_on_the_fibers(region_before, self.camera_region())
+        self.image_view.set_region(self.camera_region())
 
         self.image_view.set_saturation_level(self.camera.max_value)
         self.update_camera_offset()
@@ -472,15 +488,79 @@ class MainWindow(QtWidgets.QMainWindow):
         Live and experiments use the same values, so Live shows what will be recorded.
         """
         self.recipe = recipe_from_values(self.config.experiment_recipe)
-        self.recipe_label.setText(self.recipe.summary())
+        values = camera_values(self.recipe)
+        full_frame = self.full_frame_button.isChecked()
+        if full_frame:
+            # The whole sensor: the largest region the camera offers.
+            limits = {s.name: s.maximum for s in self.camera.list_settings()}
+            values["roi_width"] = limits["roi_width"]
+            values["roi_height"] = limits["roi_height"]
+            self.recipe_label.setText(f"Full frame {values['roi_height']} x {values['roi_width']}")
+        else:
+            self.recipe_label.setText(self.recipe.summary())
         read_only = {s.name for s in self.camera.list_settings() if s.read_only}
         changed = {
             name: value
-            for name, value in camera_values(self.recipe).items()
+            for name, value in values.items()
             if name not in read_only and self.camera.get_setting(name) != value
         }
         if changed:
             self.apply_camera_settings(changed)
+        self.image_view.set_region(self.camera_region())
+        self.show_recorded_region()
+
+    def show_recorded_region(self):
+        """In full frame, mark the region of the recipe on the image."""
+        if not self.full_frame_button.isChecked():
+            self.image_view.show_recorded_region(None)
+            return
+        binning = self.camera.get_setting("binning")
+        width = self.camera.get_setting("roi_width")
+        height = self.camera.get_setting("roi_height")
+        # The camera region is always cut from the middle of the sensor.
+        self.image_view.show_recorded_region(
+            (
+                (width - self.recipe.columns) / 2 / binning,
+                (height - self.recipe.rows) / 2 / binning,
+                self.recipe.columns / binning,
+                self.recipe.rows / binning,
+            )
+        )
+
+    def toggle_full_frame(self, on):
+        """Live with the whole sensor, or back to the region of the recipe."""
+        if self.is_recording:
+            self.full_frame_button.setChecked(False)
+            return
+        self.apply_recipe()
+
+    def leave_full_frame(self):
+        """An experiment always records the region of the recipe."""
+        if self.full_frame_button.isChecked():
+            self.full_frame_button.setChecked(False)
+            self.apply_recipe()
+
+    def rois_fit_the_recording(self):
+        """True if every ROI is inside the recorded image. Says which one is not."""
+        outside = self.image_view.rois_outside(
+            self.camera.get_setting("roi_width") // self.camera.get_setting("binning"),
+            self.camera.get_setting("roi_height") // self.camera.get_setting("binning"),
+        )
+        if outside:
+            QtWidgets.QMessageBox.warning(
+                self, "Experiment",
+                "Not started. These ROIs are not fully inside the recorded region: "
+                + ", ".join(outside) + ".",
+            )
+        return not outside
+
+    def on_scan_finished(self):
+        """The laser aim of each fiber belongs to the ROIs of the scan: lock them."""
+        self.scan_out_of_date = False
+        self.image_view.set_scan_locked(True)
+
+    def on_scan_lock_released(self):
+        self.scan_out_of_date = True
 
     def camera_region(self):
         """Corner of the camera ROI on the sensor and the binning: (x, y, binning)."""
@@ -505,7 +585,7 @@ class MainWindow(QtWidgets.QMainWindow):
             roi.x = (old_x + roi.x * old_binning - new_x) / new_binning
             roi.y = (old_y + roi.y * old_binning - new_y) / new_binning
             roi.radius = roi.radius * old_binning / new_binning
-        self.image_view.set_rois(rois)
+        self.image_view.move_rois(rois)
 
     # ----- settings -----
 
@@ -790,6 +870,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def start_protocol(self, name):
         """Start an experiment that runs this saved protocol. Returns True if it started."""
+        if self.scan_out_of_date:
+            QtWidgets.QMessageBox.warning(
+                self, "Experiment",
+                "The ROIs were unlocked after the fiber scan, so the laser aim may be wrong. "
+                "Run 'Find fibers' again.",
+            )
+            return False
         if self.protocol_view.protocol_name == name and self.protocol_view.modified:
             QtWidgets.QMessageBox.warning(
                 self, "Experiment",
@@ -842,6 +929,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def start_experiment(self):
         n_frames = self.frames_spin.value()
         self.protocol_running = False
+        self.leave_full_frame()
+        if not self.rois_fit_the_recording():
+            return
         name = self.chosen_protocol()
         if name:
             try:
@@ -1137,7 +1227,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.show_trial(recording)
         for widget in (
             self.settings_button, self.camera_combo, self.board_combo, self.laser_combo,
-            self.protocol_combo,
+            self.protocol_combo, self.full_frame_button,
         ):
             widget.setEnabled(not recording)
 

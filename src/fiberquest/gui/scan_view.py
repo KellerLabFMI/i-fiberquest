@@ -19,6 +19,9 @@ from fiberquest.gui import theme
 
 
 class ScanView(QtWidgets.QWidget):
+    # A fiber scan ended and found at least one fiber.
+    scan_finished = QtCore.pyqtSignal()
+
     def __init__(self, board, fiber_scan):
         """board, fiber_scan: the engine's board and fiber scan (EngineProcess)."""
         super().__init__()
@@ -254,7 +257,10 @@ class ScanView(QtWidgets.QWidget):
         if not running:
             self.show_fiber_rows(result)
             if any(fiber["found"] for fiber in result["fibers"]):
+                is_new = self.calibration_result is None or self.calibration_result["time"] != result["time"]
                 self.calibration_result = result
+                if is_new:
+                    self.scan_finished.emit()
 
     def fiber_color(self, index, fiber):
         return QtGui.QColor(fiber["color"] or theme.trace_color(index))
