@@ -180,9 +180,8 @@ def test_protocol_view_edits_checks_and_saves(tmp_path):
     view.set_fibers({1: "V1 left", 2: "V1 right"})
     assert "no conditions" in view.errors_label.text()
 
-    # The fill box: every ticked fiber at every power.
-    assert "= 4 conditions" in view.fill_button.text()
-    view.fill_combinations()
+    view.set_conditions(protocols.fill_combinations([(1, "V1 left"), (2, "V1 right")], [1, 5]))
+    view.set_modified(True)
     view.blocks_spin.setValue(5)
     assert view.table.rowCount() == 4
     assert view.state_label.text() == "Ready to run"
@@ -194,8 +193,11 @@ def test_protocol_view_edits_checks_and_saves(tmp_path):
     assert "above the laser limit" in view.errors_label.text()
     view.table.item(0, 1).setText("1")
 
-    # The trash button of a row deletes that row; the stimulation length is one setting.
-    view.table.cellWidget(3, 2).click()
+    # Selected rows are deleted with the Delete button; the stimulation length is one setting.
+    assert not view.delete_rows_button.isEnabled()
+    view.table.selectRow(3)
+    assert view.delete_rows_button.isEnabled()
+    view.delete_rows_button.click()
     assert view.table.rowCount() == 3
     view.stim_spin.setValue(500)
 

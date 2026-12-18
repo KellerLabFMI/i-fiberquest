@@ -310,8 +310,8 @@ conditions:
 ### 7.5 Protocol view (built 18 December 2026, `gui/protocol_view.py`)
 
 - A fourth mode, "Protocol", between Scan and Traces.
-- Box "Conditions": a table with one row per condition (fiber, power). Each row has its own delete button. Under it "Add condition" and "Delete all". The table is what is saved.
-- Box "Fill the table": tick fibers, type a list of powers, press the button; the table gets one condition for every ticked fiber at every power. A short text in the box explains this.
+- Box "Conditions": a table with one row per condition (fiber, power). Rows are selected by clicking (Ctrl or Shift for several) and deleted with the Delete button or the Delete key. "Add" adds a row. The table is what is saved.
+- No quick fill of the table from lists of fibers and powers in the GUI (tried and removed 18 December 2026). `protocol.fill_combinations` stays in the engine for scripts.
 - Right panel, group "Protocol": the dropdown on one row; New, Copy, Save and Delete on the next row; the note "Changed, not saved"; then the settings shared by all trials (baseline before, blocks, pre, stimulation, post shortest and longest, baseline after, "never the same fiber twice in a row").
 - Right panel, group "Checks": number of conditions, number of trials, length of one trial, length of the experiment, then "Ready to run" in green or "Cannot run yet" in red with the list of reasons. Warnings (a renamed fiber) are amber, with a button that takes the current fiber names.
 - No timeline plot (removed 18 December 2026, not useful).

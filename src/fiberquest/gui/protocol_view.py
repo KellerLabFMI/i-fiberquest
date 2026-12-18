@@ -1,7 +1,8 @@
 """Protocol mode: write, change and check stimulation protocols.
 
-Left: the table of conditions (one row is one fiber at one power) and a box
-that fills the table with every fiber at every power.
+Left: the table of conditions (one row is one fiber at one power). Rows are
+selected by clicking them (Ctrl or Shift for several) and deleted with the
+Delete button or the Delete key.
 Right panel: the protocol (choose, new, copy, save, delete, and the settings
 shared by all its trials) and the checks.
 
@@ -9,24 +10,13 @@ The view only edits protocol files (engine/protocol.py). It does not talk to
 the camera, the board or the laser.
 """
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from fiberquest.engine import protocol as protocols
 from fiberquest.gui import theme
 
 NEW_PROTOCOL = "(new protocol)"
-COLUMNS = ["Fiber", "Power (mW)", ""]  # the last column holds the delete button of the row
-FILL_HELP = (
-    "A quick way to write the table. Tick the fibers, type the powers, and press the "
-    "button: the table gets one condition for every ticked fiber at every power. "
-    "For example 4 fibers and 2 powers give 8 conditions. "
-    "The table can still be changed by hand afterwards."
-)
-
-
-def parse_numbers(text):
-    """Numbers typed with commas or spaces between them, for example "1, 5"."""
-    return [float(part) for part in text.replace(",", " ").split()]
+COLUMNS = ["Fiber", "Power (mW)"]
 
 
 class ProtocolView(QtWidgets.QWidget):
@@ -45,8 +35,8 @@ class ProtocolView(QtWidgets.QWidget):
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.ACTIVE_THEME.spacing_px)
-        layout.addWidget(self.build_conditions_box(), stretch=1)
-        layout.addLayout(self.build_fill_column())
+        layout.addWidget(self.build_conditions_box())
+        layout.addStretch()
         layout.addWidget(self.build_right_panel())
 
         self.refresh_combo()
@@ -60,53 +50,33 @@ class ProtocolView(QtWidgets.QWidget):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(2, 44)
-        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
+        # Whole rows are selected, several with Ctrl or Shift.
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.itemChanged.connect(self.on_edited)
-        self.add_row_button = QtWidgets.QPushButton("Add condition")
-        self.clear_button = QtWidgets.QPushButton("Delete all")
+        self.table.itemSelectionChanged.connect(self.show_delete_button)
+        self.add_row_button = QtWidgets.QPushButton("Add")
+        self.delete_rows_button = QtWidgets.QPushButton("Delete")
+        self.delete_rows_button.setToolTip("Delete the selected conditions (Delete key)")
         theme.set_button_icon(self.add_row_button, "plus")
-        theme.set_button_icon(self.clear_button, "trash-2")
+        theme.set_button_icon(self.delete_rows_button, "trash-2")
         self.add_row_button.clicked.connect(lambda: self.add_row())
-        self.clear_button.clicked.connect(self.delete_all_rows)
+        self.delete_rows_button.clicked.connect(self.delete_selected_rows)
+        delete_shortcut = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Delete, self.table)
+        delete_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        delete_shortcut.activated.connect(self.delete_selected_rows)
         buttons = QtWidgets.QHBoxLayout()
         buttons.addWidget(self.add_row_button)
+        buttons.addWidget(self.delete_rows_button)
         buttons.addStretch()
-        buttons.addWidget(self.clear_button)
 
         box = QtWidgets.QGroupBox("Conditions: each one is stimulated once per block")
         layout = QtWidgets.QVBoxLayout(box)
         layout.addWidget(self.table)
         layout.addLayout(buttons)
+        box.setFixedWidth(560)
+        self.show_delete_button()
         return box
-
-    def build_fill_column(self):
-        help_label = QtWidgets.QLabel(FILL_HELP)
-        help_label.setWordWrap(True)
-        help_label.setObjectName("dimLabel")
-        self.fill_fiber_list = QtWidgets.QListWidget()
-        self.fill_fiber_list.itemChanged.connect(self.show_fill_count)
-        self.fill_powers_edit = QtWidgets.QLineEdit("1, 5")
-        self.fill_powers_edit.setToolTip("Powers in mW with commas between them")
-        self.fill_powers_edit.textChanged.connect(self.show_fill_count)
-        self.fill_button = QtWidgets.QPushButton()
-        self.fill_button.clicked.connect(self.fill_combinations)
-
-        box = QtWidgets.QGroupBox("Fill the table")
-        layout = QtWidgets.QVBoxLayout(box)
-        layout.addWidget(help_label)
-        layout.addWidget(QtWidgets.QLabel("Fibers"))
-        layout.addWidget(self.fill_fiber_list)
-        layout.addWidget(QtWidgets.QLabel("Powers (mW)"))
-        layout.addWidget(self.fill_powers_edit)
-        layout.addWidget(self.fill_button)
-        box.setFixedWidth(380)
-        # The box keeps its own height at the top; the room under it stays free.
-        column = QtWidgets.QVBoxLayout()
-        column.addWidget(box)
-        column.addStretch()
-        return column
 
     def ms_spin(self, tooltip=""):
         spin = QtWidgets.QDoubleSpinBox()
@@ -228,19 +198,6 @@ class ProtocolView(QtWidgets.QWidget):
             return
         protocol = self.read_protocol()
         self.fibers = dict(fibers)
-        self.fill_fiber_list.blockSignals(True)
-        self.fill_fiber_list.clear()
-        for number, name in sorted(self.fibers.items()):
-            item = QtWidgets.QListWidgetItem(self.fiber_text(number, name))
-            item.setData(QtCore.Qt.ItemDataRole.UserRole, number)
-            item.setCheckState(QtCore.Qt.CheckState.Checked)
-            self.fill_fiber_list.addItem(item)
-        self.fill_fiber_list.blockSignals(False)
-        # As high as its rows, up to 12 rows; more fibers scroll.
-        row_height = max(self.fill_fiber_list.sizeHintForRow(0), 20)
-        rows = min(max(len(self.fibers), 2), 12)
-        self.fill_fiber_list.setFixedHeight(rows * row_height + 8)
-        self.show_fill_count()
         modified = self.modified
         self.show_protocol(protocol)  # the fiber dropdowns show the new names
         self.set_modified(modified)
@@ -280,11 +237,6 @@ class ProtocolView(QtWidgets.QWidget):
         combo.activated.connect(self.on_fiber_picked)
         self.table.setCellWidget(row, 0, combo)
         self.table.setItem(row, 1, QtWidgets.QTableWidgetItem(f"{condition.power_mw:g}"))
-        delete_button = QtWidgets.QToolButton()
-        delete_button.setIcon(theme.icon("trash-2"))
-        delete_button.setToolTip("Delete this condition")
-        delete_button.clicked.connect(self.delete_row_of_button)
-        self.table.setCellWidget(row, 2, delete_button)
         self.filling = was_filling
         self.on_edited()
 
@@ -297,18 +249,17 @@ class ProtocolView(QtWidgets.QWidget):
             combo.setItemText(index, self.fiber_text(number, self.fibers[number]))
         self.on_edited()
 
-    def delete_row_of_button(self):
-        """The trash button of a row deletes that row."""
-        button = self.sender()
-        for row in range(self.table.rowCount()):
-            if self.table.cellWidget(row, 2) is button:
-                self.table.removeRow(row)
-                self.on_edited()
-                return
+    def selected_rows(self):
+        return sorted({index.row() for index in self.table.selectionModel().selectedRows()})
 
-    def delete_all_rows(self):
-        if self.table.rowCount():
-            self.table.setRowCount(0)
+    def show_delete_button(self):
+        self.delete_rows_button.setEnabled(bool(self.selected_rows()))
+
+    def delete_selected_rows(self):
+        rows = self.selected_rows()
+        for row in reversed(rows):
+            self.table.removeRow(row)
+        if rows:
             self.on_edited()
 
     def use_current_names(self):
@@ -317,45 +268,6 @@ class ProtocolView(QtWidgets.QWidget):
             if condition.fiber in self.fibers:
                 condition.name = self.fibers[condition.fiber]
         self.show_protocol(protocol)
-        self.set_modified(True)
-
-    def fill_choice(self):
-        """The ticked fibers as (number, name) and the typed powers. Powers are None if unreadable."""
-        fibers = []
-        for row in range(self.fill_fiber_list.count()):
-            item = self.fill_fiber_list.item(row)
-            if item.checkState() == QtCore.Qt.CheckState.Checked:
-                number = item.data(QtCore.Qt.ItemDataRole.UserRole)
-                fibers.append((number, self.fibers[number]))
-        try:
-            powers = parse_numbers(self.fill_powers_edit.text())
-        except ValueError:
-            powers = None
-        return fibers, powers
-
-    def show_fill_count(self, *_):
-        fibers, powers = self.fill_choice()
-        if powers is None:
-            self.fill_button.setText("Powers: numbers with commas, like 1, 5")
-            self.fill_button.setEnabled(False)
-            return
-        count = len(fibers) * len(powers)
-        self.fill_button.setText(
-            f"Fill the table: {len(fibers)} fibers x {len(powers)} powers = {count} conditions"
-        )
-        self.fill_button.setEnabled(count > 0)
-
-    def fill_combinations(self):
-        fibers, powers = self.fill_choice()
-        if not fibers or not powers:
-            return
-        if self.table.rowCount():
-            answer = QtWidgets.QMessageBox.question(
-                self, "Fill the table", "The conditions in the table are replaced. Go on?"
-            )
-            if answer != QtWidgets.QMessageBox.StandardButton.Yes:
-                return
-        self.set_conditions(protocols.fill_combinations(fibers, powers))
         self.set_modified(True)
 
     def set_conditions(self, conditions):
