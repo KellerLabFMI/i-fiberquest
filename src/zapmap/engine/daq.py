@@ -54,7 +54,7 @@ HARDWARE_DEFAULTS = {
     "laser_port": "",
     # Highest power setting of the laser, in mW (the setting, not the power at
     # the fiber tip). Only changed by editing config/zapmap.yaml.
-    "laser_max_power_mw": 1.0,
+    "laser_max_power_mw": 75.0,
     # Fiber scan (engine/calibration.py)
     "scan_centre_x_v": 0.0,
     "scan_centre_y_v": 0.0,
