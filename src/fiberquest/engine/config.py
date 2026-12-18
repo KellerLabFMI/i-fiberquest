@@ -24,6 +24,7 @@ _FILE_HEADER = """\
 # file_prefix:    file names are <file_prefix><stackID>, for example S1-T123
 # fiber_set_folder: where the named fiber sets (ROIs of a patch cable) are kept
 # fiber_set:      the fiber set that is loaded when the app starts
+# protocol_folder: where the stimulation protocols are kept
 # online_analysis: settings of the online analysis widgets, one block per widget
 # laser_power_presets_mw: the four power preset buttons of the Laser group
 # hardware:       NI board, galvo mirrors, laser gate and laser USB link
@@ -43,6 +44,7 @@ class Config:
     file_prefix: str = "S1-T"
     fiber_set_folder: str = str(REPO_ROOT / "config" / "fiber_sets")
     fiber_set: str = ""  # name of the fiber set in use; "" means none
+    protocol_folder: str = str(REPO_ROOT / "config" / "protocols")
     # Settings of the online analysis widgets: {widget name: {setting name: value}}.
     online_analysis: dict = field(default_factory=dict)
     # Board, galvo and laser gate settings: {setting name: value}. Missing ones
@@ -78,6 +80,7 @@ def load_config(path=None):
         file_prefix=str(values.get("file_prefix", "S1-T")),
         fiber_set_folder=_absolute(values.get("fiber_set_folder", "config/fiber_sets")),
         fiber_set=str(values.get("fiber_set") or ""),
+        protocol_folder=_absolute(values.get("protocol_folder", "config/protocols")),
         online_analysis=dict(values.get("online_analysis") or {}),
         hardware=dict(values.get("hardware") or {}),
         laser_power_presets_mw=_power_presets(values.get("laser_power_presets_mw")),
@@ -108,6 +111,7 @@ def save_config(config, path=None):
         "file_prefix": str(config.file_prefix),
         "fiber_set_folder": str(config.fiber_set_folder),
         "fiber_set": str(config.fiber_set),
+        "protocol_folder": str(config.protocol_folder),
         "online_analysis": config.online_analysis,
         "hardware": config.hardware,
         "laser_power_presets_mw": [float(value) for value in config.laser_power_presets_mw],

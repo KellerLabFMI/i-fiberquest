@@ -3,7 +3,7 @@
 Left panel (always there): Acquisition (Live and Experiment, which turn into
 Stop while they run, and the experiment length), Laser (gate, Park, and with a
 USB link the emission and the power), Hardware, and the status at the bottom.
-Right of it: Image mode, Scan mode or Trace mode, each with its own right panel.
+Right of it: Image mode, Scan mode, Protocol mode or Trace mode, each with its own right panel.
 There is no menu bar. The camera, the board and the laser are chosen in the Hardware group
 of the left panel; all other settings are behind its Settings button.
 
@@ -22,6 +22,7 @@ from fiberquest.engine.laser import LASER_NAMES
 from fiberquest.gui import theme
 from fiberquest.gui.image_view import ImageView
 from fiberquest.gui.path_label import PathLabel
+from fiberquest.gui.protocol_view import ProtocolView
 from fiberquest.gui.scan_view import ScanView
 from fiberquest.gui.settings_dialog import SettingsDialog
 from fiberquest.gui.trace_view import TraceView
@@ -74,6 +75,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.image_view = ImageView(config.fiber_set_folder)
         self.trace_view = TraceView()
         self.scan_view = ScanView(self.board, self.fiber_scan)
+        self.protocol_view = ProtocolView(config.protocol_folder, self.max_laser_power_mw())
         self.image_view.rois_changed.connect(self.on_rois_changed)
         # A color picked in trace mode goes to the image view, which owns the ROIs.
         self.trace_view.roi_color_picked.connect(self.image_view.set_roi_color)
@@ -323,15 +325,22 @@ class MainWindow(QtWidgets.QMainWindow):
         return panel
 
     def build_mode_area(self):
-        """Image / Scan / Traces switch on top, the chosen view underneath."""
+        """Image / Scan / Protocol / Traces switch on top, the chosen view underneath."""
         self.image_mode_button = QtWidgets.QPushButton("Image")
         self.scan_mode_button = QtWidgets.QPushButton("Scan")
+        self.protocol_mode_button = QtWidgets.QPushButton("Protocol")
         self.trace_mode_button = QtWidgets.QPushButton("Traces")
         theme.set_button_icon(self.image_mode_button, "image")
         theme.set_button_icon(self.scan_mode_button, "crosshair")
+        theme.set_button_icon(self.protocol_mode_button, "zap")
         theme.set_button_icon(self.trace_mode_button, "activity")
         self.mode_buttons = QtWidgets.QButtonGroup(self)  # only one can be checked
-        mode_buttons = [self.image_mode_button, self.scan_mode_button, self.trace_mode_button]
+        mode_buttons = [
+            self.image_mode_button,
+            self.scan_mode_button,
+            self.protocol_mode_button,
+            self.trace_mode_button,
+        ]
         for index, button in enumerate(mode_buttons):
             button.setCheckable(True)
             button.setMinimumWidth(120)
@@ -341,6 +350,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.mode_stack = QtWidgets.QStackedWidget()
         self.mode_stack.addWidget(self.image_view)
         self.mode_stack.addWidget(self.scan_view)
+        self.mode_stack.addWidget(self.protocol_view)
         self.mode_stack.addWidget(self.trace_view)
         self.mode_buttons.idClicked.connect(self.mode_stack.setCurrentIndex)
         # The "no ROIs" notice in trace mode has a button that leads to image mode.
@@ -466,11 +476,13 @@ class MainWindow(QtWidgets.QMainWindow):
             for name, value in changes["general"].items():
                 setattr(self.config, name, value)
             self.image_view.set_fiber_set_folder(self.config.fiber_set_folder)
+            self.protocol_view.set_folder(self.config.protocol_folder)
             self.save_settings()
         if changes["camera"]:
             self.apply_camera_settings(changes["camera"])
         if changes["hardware"]:
             self.config.hardware.update(changes["hardware"])
+            self.protocol_view.set_max_power(self.max_laser_power_mw())
             self.save_settings()
             if any(name not in LASER_USB_SETTINGS for name in changes["hardware"]):
                 self.connect_board()
@@ -551,6 +563,12 @@ class MainWindow(QtWidgets.QMainWindow):
         rois = self.image_view.get_rois()
         self.recorder.set_rois(rois)
         self.trace_view.set_rois(rois)
+        self.protocol_view.set_fibers(
+            {roi.number: roi.name for roi in rois if not roi.is_background}
+        )
+
+    def max_laser_power_mw(self):
+        return float(hardware_values(self.config.hardware)["laser_max_power_mw"])
 
     def on_fiber_set_changed(self, name):
         """Remember the fiber set in use, so it is loaded at the next start."""
@@ -969,6 +987,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if recording != self.is_recording:
             self.is_recording = recording
             self.image_view.set_locked(recording)
+            self.protocol_view.set_locked(recording)
 
     def show_button(self, button, text, icon_name, running):
         """Text, icon and color of the Live or Experiment button (red while it runs)."""

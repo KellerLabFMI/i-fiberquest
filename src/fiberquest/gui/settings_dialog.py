@@ -107,6 +107,7 @@ class SettingsDialog(QtWidgets.QDialog):
             ("save_folder", "Save folder", True),
             ("stack_id_file", "StackID file", False),
             ("fiber_set_folder", "Fiber set folder", True),
+            ("protocol_folder", "Protocol folder", True),
         ):
             edit = QtWidgets.QLineEdit()
             edit.setReadOnly(True)
