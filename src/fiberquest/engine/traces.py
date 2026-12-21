@@ -14,7 +14,7 @@ class Roi:
     y: float  # centre row
     radius: float
     is_background: bool = False
-    color: str = ""  # display color such as "#4dd0e1"; "" lets the display choose
+    color: str = ""  # display color as text (what QColor.name() gives); "" lets the display choose
     # Fixed number of this ROI within its set. The name can be changed, the number
     # stays. 0 means "no number yet" (see number_rois).
     number: int = 0

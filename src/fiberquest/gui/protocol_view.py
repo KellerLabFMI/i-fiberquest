@@ -16,7 +16,16 @@ the camera, the board or the laser.
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from fiberquest.engine import protocol as protocols
-from fiberquest.gui import theme
+from labstyle import SIZE, Panel, StatusDot, set_kind
+
+from fiberquest.gui.parts import (
+    add_readout,
+    field,
+    note_label,
+    numbers_label,
+    readout_grid,
+    side_column,
+)
 
 NEW_PROTOCOL = "(new protocol)"
 NO_STIMULATION = "No stimulation"
@@ -51,10 +60,9 @@ class ProtocolView(QtWidgets.QWidget):
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(theme.ACTIVE_THEME.spacing_px)
+        layout.setSpacing(SIZE["gap"])
         # Left: the conditions of a protocol, or a short text for "No stimulation".
-        notice = QtWidgets.QLabel(NO_STIMULATION_HELP)
-        notice.setObjectName("noticeLabel")
+        notice = note_label(NO_STIMULATION_HELP)
         notice.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.left_stack = QtWidgets.QStackedWidget()
         self.left_stack.addWidget(notice)
@@ -70,6 +78,7 @@ class ProtocolView(QtWidgets.QWidget):
     def build_conditions_box(self):
         self.table = QtWidgets.QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table.verticalHeader().setDefaultSectionSize(SIZE["control_height"])
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
@@ -78,11 +87,9 @@ class ProtocolView(QtWidgets.QWidget):
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.itemChanged.connect(self.on_edited)
         self.table.itemSelectionChanged.connect(self.show_delete_button)
-        self.add_row_button = QtWidgets.QPushButton("Add")
-        self.delete_rows_button = QtWidgets.QPushButton("Delete")
-        self.delete_rows_button.setToolTip("Delete the selected conditions (Delete key)")
-        theme.set_button_icon(self.add_row_button, "plus")
-        theme.set_button_icon(self.delete_rows_button, "trash-2")
+        self.add_row_button = QtWidgets.QPushButton("Add condition")
+        self.delete_rows_button = QtWidgets.QPushButton("Remove")
+        self.delete_rows_button.setToolTip("Remove the selected conditions (Delete key)")
         self.add_row_button.clicked.connect(lambda: self.add_row())
         self.delete_rows_button.clicked.connect(self.delete_selected_rows)
         delete_shortcut = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Delete, self.table)
@@ -93,10 +100,10 @@ class ProtocolView(QtWidgets.QWidget):
         buttons.addWidget(self.delete_rows_button)
         buttons.addStretch()
 
-        box = QtWidgets.QGroupBox("Conditions: each one is stimulated once per block")
-        layout = QtWidgets.QVBoxLayout(box)
-        layout.addWidget(self.table)
-        layout.addLayout(buttons)
+        box = Panel("Conditions")
+        box.body.addWidget(note_label("Each condition is stimulated once per block."))
+        box.body.addWidget(self.table)
+        box.body.addLayout(buttons)
         self.show_delete_button()
         return box
 
@@ -111,13 +118,12 @@ class ProtocolView(QtWidgets.QWidget):
         return spin
 
     def build_right_panel(self):
-        panel, layout = theme.make_side_panel()
+        panel, layout = side_column()
 
         # Protocol: the dropdown chooses a saved one; the four buttons under it.
         self.combo = QtWidgets.QComboBox()
         self.combo.activated.connect(self.on_protocol_chosen)
         button_row = QtWidgets.QHBoxLayout()
-        button_row.setSpacing(4)
         for attribute, text, tooltip, function in (
             ("new_button", "New", "New empty protocol", self.new_protocol),
             ("duplicate_button", "Copy", "Save a copy under a new name", self.save_as),
@@ -129,16 +135,16 @@ class ProtocolView(QtWidgets.QWidget):
             button.setToolTip(tooltip)
             button.clicked.connect(function)
             setattr(self, attribute, button)
-            button_row.addWidget(button)
-        self.modified_label = QtWidgets.QLabel("Changed, not saved")
-        self.modified_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
-        theme.set_style_flag(self.modified_label, "warning", True)
+            button_row.addWidget(button, stretch=1)
+        set_kind(self.delete_button, "danger")  # a deleted protocol file is gone
+        self.modified_label = StatusDot("warning", "Changed, not saved")
 
         # Settings shared by all trials of the protocol. All times in ms.
         self.baseline_before_spin = self.ms_spin("Recording before the first trial")
         self.baseline_after_spin = self.ms_spin("Recording after the last trial")
         self.blocks_spin = QtWidgets.QSpinBox()
         self.blocks_spin.setRange(1, 10000)
+        self.blocks_spin.setSuffix(" blocks")
         self.blocks_spin.setToolTip("Every block holds each condition once, in shuffled order")
         self.blocks_spin.valueChanged.connect(self.on_edited)
         self.pre_spin = self.ms_spin("Time from the start of a trial to its stimulation")
@@ -153,8 +159,8 @@ class ProtocolView(QtWidgets.QWidget):
         self.never_twice_check = QtWidgets.QCheckBox("Never the same fiber twice in a row")
         self.never_twice_check.toggled.connect(self.on_edited)
 
-        protocol_box = QtWidgets.QGroupBox("Protocol")
-        protocol_layout = QtWidgets.QVBoxLayout(protocol_box)
+        protocol_box = Panel("Protocol")
+        protocol_layout = protocol_box.body
         protocol_layout.addWidget(self.combo)
         protocol_layout.addLayout(button_row)
         protocol_layout.addWidget(self.modified_label)
@@ -174,53 +180,67 @@ class ProtocolView(QtWidgets.QWidget):
         length_row.addWidget(self.length_spin, stretch=1)
         length_row.addWidget(self.length_unit)
         self.length_widget = QtWidgets.QWidget()
-        length_form = QtWidgets.QFormLayout(self.length_widget)
-        length_form.setContentsMargins(0, 0, 0, 0)
-        length_form.addRow("Length", length_row)
+        length_layout = QtWidgets.QVBoxLayout(self.length_widget)
+        length_layout.setContentsMargins(0, 0, 0, 0)
+        length_layout.addLayout(field("Length", length_row))
         protocol_layout.addWidget(self.length_widget)
+        # The settings of a protocol, two in a row, each with its label above it.
         self.trial_widget = QtWidgets.QWidget()
-        form = QtWidgets.QFormLayout(self.trial_widget)
+        form = QtWidgets.QGridLayout(self.trial_widget)
         form.setContentsMargins(0, 0, 0, 0)
-        form.addRow("Baseline before", self.baseline_before_spin)
-        form.addRow("Blocks", self.blocks_spin)
-        form.addRow("Trial: pre", self.pre_spin)
-        form.addRow("Trial: stimulation", self.stim_spin)
-        form.addRow("Trial: post, shortest", self.post_min_spin)
-        form.addRow("Trial: post, longest", self.post_max_spin)
-        form.addRow("Baseline after", self.baseline_after_spin)
-        form.addRow(self.never_twice_check)
+        form.setHorizontalSpacing(SIZE["gap"])
+        form.setVerticalSpacing(SIZE["gap"])
+        for position, (label, spin) in enumerate(
+            (
+                ("Baseline before", self.baseline_before_spin),
+                ("Baseline after", self.baseline_after_spin),
+                ("Trial: pre", self.pre_spin),
+                ("Trial: stimulation", self.stim_spin),
+                ("Trial: post, shortest", self.post_min_spin),
+                ("Trial: post, longest", self.post_max_spin),
+                ("Blocks", self.blocks_spin),
+            )
+        ):
+            form.addLayout(field(label, spin, spin.toolTip()), position // 2, position % 2)
+        form.addWidget(self.never_twice_check, 4, 0, 1, 2)
         protocol_layout.addWidget(self.trial_widget)
         layout.addWidget(protocol_box)
 
         # Checks: the size of the experiment as a small table, then what is wrong.
-        self.conditions_value = QtWidgets.QLabel()
-        self.trials_value = QtWidgets.QLabel()
-        self.trial_length_value = QtWidgets.QLabel()
-        self.length_value = QtWidgets.QLabel()
-        self.state_label = QtWidgets.QLabel()
+        self.conditions_value = numbers_label()
+        self.trials_value = numbers_label()
+        self.trial_length_value = numbers_label()
+        self.length_value = numbers_label()
+        # Can the experiment run: a dot with a word. The reasons are listed under it.
+        self.state_text = ""
+        self.state_dot = StatusDot("idle", "")
         self.errors_label = QtWidgets.QLabel()
         self.errors_label.setWordWrap(True)
-        theme.set_style_flag(self.errors_label, "error", True)
+        self.warnings_dot = StatusDot("warning", "Needs attention")
         self.warnings_label = QtWidgets.QLabel()
         self.warnings_label.setWordWrap(True)
-        theme.set_style_flag(self.warnings_label, "warning", True)
         self.names_button = QtWidgets.QPushButton("Use the fiber names of the set")
         self.names_button.setToolTip(
             "Write the names the fibers have now into the protocol, after checking that the "
             "numbers still mean the same fibers"
         )
         self.names_button.clicked.connect(self.use_current_names)
-        check_box = QtWidgets.QGroupBox("Checks")
-        check_layout = QtWidgets.QVBoxLayout(check_box)
-        check_form = QtWidgets.QFormLayout()
-        self.check_form = check_form
-        check_form.addRow("Conditions", self.conditions_value)
-        check_form.addRow("Trials", self.trials_value)
-        check_form.addRow("One trial", self.trial_length_value)
-        check_form.addRow("Experiment", self.length_value)
-        check_layout.addLayout(check_form)
-        check_layout.addWidget(self.state_label)
+        check_box = Panel("Checks")
+        check_layout = check_box.body
+        check_grid = readout_grid()
+        # Conditions, trials and one trial belong to a protocol: hidden for "No stimulation".
+        self.protocol_readouts = []
+        for label, value in (
+            ("Conditions", self.conditions_value),
+            ("Trials", self.trials_value),
+            ("One trial", self.trial_length_value),
+        ):
+            self.protocol_readouts += [add_readout(check_grid, label, value), value]
+        add_readout(check_grid, "Experiment", self.length_value)
+        check_layout.addLayout(check_grid)
+        check_layout.addWidget(self.state_dot)
         check_layout.addWidget(self.errors_label)
+        check_layout.addWidget(self.warnings_dot)
         check_layout.addWidget(self.warnings_label)
         check_layout.addWidget(self.names_button)
         layout.addWidget(check_box)
@@ -281,7 +301,12 @@ class ProtocolView(QtWidgets.QWidget):
         combo.setCurrentIndex(index)
         combo.activated.connect(self.on_fiber_picked)
         self.table.setCellWidget(row, 0, combo)
-        self.table.setItem(row, 1, QtWidgets.QTableWidgetItem(f"{condition.power_mw:g}"))
+        power_item = QtWidgets.QTableWidgetItem(f"{condition.power_mw:g}")
+        # Numbers are right-aligned in a table.
+        power_item.setTextAlignment(
+            QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
+        )
+        self.table.setItem(row, 1, power_item)
         self.filling = was_filling
         self.on_edited()
 
@@ -398,15 +423,13 @@ class ProtocolView(QtWidgets.QWidget):
         self.save_button.setEnabled(not self.no_stimulation and (self.modified or self.protocol_name == ""))
         self.duplicate_button.setEnabled(not self.no_stimulation)
         self.delete_button.setEnabled(not self.no_stimulation and self.protocol_name != "")
-        for row in range(3):  # conditions, trials and one trial belong to a protocol
-            self.check_form.setRowVisible(row, not self.no_stimulation)
+        for widget in self.protocol_readouts:
+            widget.setVisible(not self.no_stimulation)
         if self.no_stimulation:
             seconds = self.no_stimulation_ms / 1000
             self.length_value.setText(f"{seconds / 60:.1f} min" if seconds >= 120 else f"{seconds:g} s")
-            self.state_label.setText("Ready to run")
-            theme.set_style_flag(self.state_label, "ok", True)
-            theme.set_style_flag(self.state_label, "error", False)
-            for widget in (self.errors_label, self.warnings_label, self.names_button):
+            self.show_state(True)
+            for widget in (self.errors_label, self.warnings_dot, self.warnings_label, self.names_button):
                 widget.setVisible(False)
             return
         protocol = self.read_protocol()
@@ -423,14 +446,20 @@ class ProtocolView(QtWidgets.QWidget):
         self.trial_length_value.setText(f"{shortest:g} to {longest:g} s")
         self.length_value.setText(f"about {seconds / 60:.1f} min")
 
-        self.state_label.setText("Ready to run" if not errors else "Cannot run yet")
-        theme.set_style_flag(self.state_label, "ok", not errors)
-        theme.set_style_flag(self.state_label, "error", bool(errors))
+        self.show_state(not errors)
         self.errors_label.setText("\n".join(f"\u2022 {text}" for text in errors))
         self.errors_label.setVisible(bool(errors))
         self.warnings_label.setText("\n".join(f"\u2022 {text}" for text in warnings))
+        self.warnings_dot.setVisible(bool(warnings))
         self.warnings_label.setVisible(bool(warnings))
         self.names_button.setVisible(bool(warnings))
+
+    def show_state(self, ready):
+        """Green and "Ready to run", or red and "Cannot run yet"."""
+        text = "Ready to run" if ready else "Cannot run yet"
+        if text != self.state_text:
+            self.state_text = text
+            self.state_dot.set_status("ok" if ready else "error", text)
 
     # ----- files -----
 

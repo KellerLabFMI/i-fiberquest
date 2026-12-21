@@ -1,18 +1,25 @@
 """Main window.
 
+Top bar: what the program is doing, in words ("Idle", "Live, not saving",
+"Recording" with the stack name and the frames saved, "Saved").
+Under it the problem strip: errors that appear by themselves stay there until
+the user acknowledges them.
 Left panel (always there): Acquisition (Live and Experiment, which turn into
 Stop while they run, and the experiment length), Laser (gate, Park, and with a
 USB link the emission and the power), Hardware, and the status at the bottom.
-Right of it: Image mode, Scan mode, Protocol mode or Trace mode, each with its own right panel.
+Right of it the tabs Image, Scan, Experiment setup and Traces, each with its own right panel.
 There is no menu bar. The camera, the board and the laser are chosen in the Hardware group
 of the left panel; all other settings are behind its Settings button.
 
 The window only shows what the engine reports and sends commands to it.
+The look comes from labstyle (lab GUI guidelines); see gui/parts.py.
 """
 
 from datetime import datetime, timedelta
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
+
+from labstyle import SIZE, Panel, ProblemStrip, StatusDot, icon, set_kind
 
 from fiberquest.engine import fiber_sets
 from fiberquest.engine import protocol as protocols
@@ -23,8 +30,18 @@ from fiberquest.engine.daq import BOARD_NAMES, hardware_values
 from fiberquest.engine.engine_process import EngineProcess, emergency_laser_off
 from fiberquest.engine.laser import LASER_NAMES
 from fiberquest.engine.recipe import camera_values, recipe_from_values, recipe_to_values
-from fiberquest.gui import theme
 from fiberquest.gui.image_view import ImageView
+from fiberquest.gui.parts import (
+    add_readout,
+    Divider,
+    field,
+    note_label,
+    numbers_label,
+    readout_grid,
+    scrolling,
+    secondary_label,
+    side_column,
+)
 from fiberquest.gui.path_label import PathLabel
 from fiberquest.gui.protocol_view import ProtocolView
 from fiberquest.gui.scan_view import ScanView
@@ -47,6 +64,8 @@ PRESET_HOLD_MS = 1000
 PRESET_NOTE_MS = 1500
 # The power slider has this many steps between the lowest and the highest power.
 POWER_SLIDER_STEPS = 200
+# Width of the power number box, the same as the box of labstyle's SliderWithBox.
+POWER_BOX_WIDTH = 96
 # Hardware settings that belong to the laser's USB link. A change of one of
 # these connects the laser again; a change of any other connects the board again.
 LASER_USB_SETTINGS = ("laser", "laser_port", "laser_max_power_mw")
@@ -79,6 +98,15 @@ class MainWindow(QtWidgets.QMainWindow):
         # The ROIs were unlocked after the fiber scan: its laser aim may be wrong now.
         self.scan_out_of_date = False
         self.planned_frames = None  # length of the current or last experiment
+        # What the top bar and the problem strip have shown, to report each thing once.
+        self.shown_state = None
+        self.shown_lost = None
+        self.last_recording = None  # stack name, frames saved and lost of the last recording
+        self.loss_reported = False  # lost frames of this recording are in the problem strip
+        self.reported_error = None
+        self.reported_protocol_error = ""
+        # Errors that appear by themselves are shown here until acknowledged.
+        self.problems = ProblemStrip()
 
         self.image_view = ImageView(config.fiber_set_folder)
         self.trace_view = TraceView()
@@ -91,21 +119,32 @@ class MainWindow(QtWidgets.QMainWindow):
         self.expected_frames = 0  # length of the experiment chosen in the left panel
         self.image_view.rois_changed.connect(self.on_rois_changed)
         self.scan_view.scan_finished.connect(self.on_scan_finished)
+        self.scan_view.problem.connect(self.problems.add)
         self.image_view.scan_lock_released.connect(self.on_scan_lock_released)
         self.protocol_view.experiment_changed.connect(self.on_protocol_chosen)
         # A color picked in trace mode goes to the image view, which owns the ROIs.
         self.trace_view.roi_color_picked.connect(self.image_view.set_roi_color)
         self.image_view.roi_colors_changed.connect(self.on_roi_colors_changed)
 
-        spacing = theme.ACTIVE_THEME.spacing_px
+        # From top to bottom: top bar, problem strip, then the left panel and the tabs.
+        gap = SIZE["gap"]
+        panels = QtWidgets.QHBoxLayout()
+        panels.setSpacing(gap)
+        panels.addWidget(self.build_left_panel())
+        panels.addWidget(self.build_mode_area(), stretch=1)
+        content = QtWidgets.QVBoxLayout()
+        content.setContentsMargins(gap, gap, gap, gap)
+        content.setSpacing(gap)
+        content.addWidget(self.problems)
+        content.addLayout(panels, stretch=1)
         central = QtWidgets.QWidget()
-        layout = QtWidgets.QHBoxLayout(central)
-        layout.setContentsMargins(spacing, spacing, spacing, spacing)
-        layout.setSpacing(spacing)
-        layout.addWidget(self.build_left_panel())
-        layout.addWidget(self.build_mode_area(), stretch=1)
+        layout = QtWidgets.QVBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.build_top_bar())
+        layout.addLayout(content, stretch=1)
         self.setCentralWidget(central)
-        self.resize(1500, 850)
+        self.resize(1500, 940)
         for widget in self.trace_view.bottom_widgets:
             saved = self.config.online_analysis.get(widget.settings_name, {})
             widget.apply_settings(saved)
@@ -134,18 +173,43 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ----- building the window -----
 
+    def build_top_bar(self):
+        """What the program is doing, in words: idle, live without saving, or recording."""
+        self.state_text = ""  # the words the bar shows now
+        self.state_dot = StatusDot("idle", "Idle")
+        # While recording and after it: the stack name and how many frames are saved.
+        self.bar_file_label = numbers_label()
+        bar = QtWidgets.QFrame()
+        set_kind(bar, "bar")
+        layout = QtWidgets.QHBoxLayout(bar)
+        layout.setContentsMargins(SIZE["padding"], SIZE["gap"], SIZE["padding"], SIZE["gap"])
+        layout.setSpacing(2 * SIZE["padding"])
+        layout.addWidget(self.state_dot)
+        layout.addWidget(self.bar_file_label)
+        layout.addStretch()
+        return bar
+
     def build_left_panel(self):
-        # Acquisition: Live and Experiment. Each button starts its mode and then
-        # reads "Stop"; while one runs the other is disabled (see update_status).
+        column, layout = side_column()
+        layout.addWidget(self.build_acquisition_panel())
+        layout.addWidget(self.build_laser_panel())
+        layout.addWidget(self.build_hardware_panel())
+        layout.addStretch()
+        layout.addWidget(self.build_status_panel())
+        # On a low screen the panel can be scrolled, so the window always fits.
+        return scrolling(column)
+
+    def build_acquisition_panel(self):
+        # Live and Experiment. Each button starts its mode and then reads "Stop";
+        # while one runs the other is disabled (see update_status). Experiment
+        # is the main action of the window.
         self.live_button = QtWidgets.QPushButton("Live")
-        self.live_button.setObjectName("liveButton")
         self.experiment_button = QtWidgets.QPushButton("Experiment")
-        self.experiment_button.setObjectName("experimentButton")
-        for button in (self.live_button, self.experiment_button):
-            button.setIconSize(QtCore.QSize(18, 18))
         self.live_button.setToolTip("Show the camera without saving")
         self.experiment_button.setToolTip("Save a recording of the length below")
         self.live_button.clicked.connect(self.toggle_live)
+        self.experiment_button.clicked.connect(self.toggle_experiment)
+        self.button_looks = {}  # button -> what it shows now, to redraw only on a change
         # Live only: look at the whole sensor, for alignment.
         self.full_frame_button = QtWidgets.QCheckBox("Full frame")
         self.full_frame_button.setToolTip(
@@ -153,67 +217,60 @@ class MainWindow(QtWidgets.QMainWindow):
             "The dashed rectangle is the region an experiment records."
         )
         self.full_frame_button.clicked.connect(self.toggle_full_frame)
-        self.experiment_button.clicked.connect(self.toggle_experiment)
-        self.button_looks = {}  # button -> what it shows now, to redraw only on a change
 
         # What the experiment does and how long it is: display only. It is
         # chosen in Experiment setup.
         self.protocol_label = QtWidgets.QLabel()
-        self.protocol_label.setToolTip(
-            "What the Experiment button runs. Choose it in Experiment setup."
-        )
+        self.duration_label = numbers_label()
         self.trial_label = QtWidgets.QLabel()
         self.trial_label.setWordWrap(True)
         self.trial_label.setVisible(False)
-
-        # How long the chosen experiment is and at what time it ends.
-        self.duration_label = QtWidgets.QLabel()
-        self.duration_label.setToolTip(
-            "Length of the experiment and the time of day it ends. A protocol's length "
-            "is known exactly at the start, when its post times are drawn."
+        readouts = readout_grid()
+        add_readout(
+            readouts, "Protocol", self.protocol_label,
+            "What the Experiment button runs. Choose it in Experiment setup.",
         )
-        experiment_form = QtWidgets.QFormLayout()
-        experiment_form.addRow("Protocol", self.protocol_label)
-        experiment_form.addRow("Duration", self.duration_label)
-        # A line between the Live part and the Experiment part.
-        divider = QtWidgets.QFrame()
-        divider.setFrameShape(QtWidgets.QFrame.Shape.HLine)
-        divider.setObjectName("divider")
+        add_readout(
+            readouts, "Duration", self.duration_label,
+            "Length of the experiment and the time of day it ends. A protocol's length "
+            "is known exactly at the start, when its post times are drawn.",
+        )
 
-        acquisition_box = QtWidgets.QGroupBox("Acquisition")
-        acquisition_layout = QtWidgets.QVBoxLayout(acquisition_box)
         live_row = QtWidgets.QHBoxLayout()
         live_row.addWidget(self.live_button, stretch=1)
         live_row.addWidget(self.full_frame_button)
-        acquisition_layout.addLayout(live_row)
-        acquisition_layout.addWidget(divider)
-        acquisition_layout.addWidget(self.experiment_button)
-        acquisition_layout.addLayout(experiment_form)
-        acquisition_layout.addWidget(self.trial_label)
+        panel = Panel("Acquisition")
+        panel.body.addLayout(live_row)
+        panel.body.addWidget(Divider())  # between the Live part and the Experiment part
+        panel.body.addWidget(self.experiment_button)
+        panel.body.addLayout(readouts)
+        panel.body.addWidget(self.trial_label)
+        return panel
 
-        # Laser: emission, gate and park on one row, always in reach. Emission
-        # and Gate say their state in words and are blue while on.
-        self.laser_button = QtWidgets.QPushButton()
-        self.laser_button.setObjectName("laserButton")
-        self.laser_button.setCheckable(True)
-        self.laser_button.setMinimumHeight(46)
-        self.laser_button.setToolTip("Open or close the laser gate (the line of the DAQ board)")
-        self.laser_button.clicked.connect(self.toggle_laser)
-        self.park_button = QtWidgets.QPushButton("Park")
-        self.park_button.setMinimumHeight(46)
-        self.park_button.setToolTip("Stop any scan and send the mirrors to the park position")
-        self.park_button.clicked.connect(self.park_mirrors)
-        # Over USB: emission on/off and the power setting.
-        self.emission_button = QtWidgets.QPushButton()
-        self.emission_button.setObjectName("emissionButton")
+    def build_laser_panel(self):
+        # The state of the laser is always shown in words, with a dot. The
+        # buttons under it say what a click does.
+        self.emission_dot = StatusDot("idle", "Emission off")
+        self.gate_dot = StatusDot("idle", "Gate closed")
+        self.emission_button = QtWidgets.QPushButton("Start emission")
         self.emission_button.setCheckable(True)
-        self.emission_button.setMinimumHeight(46)
         self.emission_button.setToolTip(
             "Switch the laser emission on or off over USB. Light comes out only while the gate is open."
         )
         self.emission_button.clicked.connect(self.toggle_emission)
+        self.laser_button = QtWidgets.QPushButton("Open gate")
+        self.laser_button.setCheckable(True)
+        self.laser_button.setToolTip("Open or close the laser gate (the line of the DAQ board)")
+        self.laser_button.clicked.connect(self.toggle_laser)
+        self.park_button = QtWidgets.QPushButton("Park")
+        self.park_button.setToolTip("Stop any scan and send the mirrors to the park position")
+        self.park_button.clicked.connect(self.park_mirrors)
+
         # Power: a slider and a number box that show the same value. The power
         # is sent when the slider is let go or the number is confirmed.
+        # Not SliderWithBox from labstyle: the range follows the laser, and the
+        # laser's own setting is shown here without sending it back, which
+        # SliderWithBox (v1.0.0) cannot do.
         self.power_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
         self.power_slider.setRange(0, POWER_SLIDER_STEPS)
         self.power_slider.valueChanged.connect(self.on_power_slider_moved)
@@ -222,6 +279,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.power_spin.setDecimals(2)
         self.power_spin.setSingleStep(0.05)
         self.power_spin.setSuffix(" mW")
+        self.power_spin.setFixedWidth(POWER_BOX_WIDTH)
+        self.power_spin.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
         self.power_spin.setKeyboardTracking(False)  # typing "2.5" does not send 2 first
         self.power_spin.valueChanged.connect(self.on_power_spin_changed)
         for widget in (self.power_slider, self.power_spin):
@@ -231,6 +290,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # Four presets. A click sets that power; holding a button saves the
         # current power in it, like the station buttons of a car radio.
         self.preset_buttons = []
+        self.preset_looks = {}  # button -> the icon it shows now
         self.preset_saved = False  # the button being held has just saved; its click is not a "set"
         self.held_preset = None
         self.preset_hold_timer = QtCore.QTimer(self)
@@ -243,21 +303,50 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preset_note_timer.timeout.connect(self.show_preset_values)
         for index in range(len(self.config.laser_power_presets_mw)):
             button = QtWidgets.QPushButton()
-            button.setCheckable(True)  # shown as chosen while the laser is set to this power
+            button.setCheckable(True)  # checked while the laser is set to this power
             # index=... keeps the number of this turn of the loop.
             button.pressed.connect(lambda index=index: self.on_preset_pressed(index))
             button.released.connect(self.preset_hold_timer.stop)
             button.clicked.connect(lambda _checked, index=index: self.on_preset_clicked(index))
             self.preset_buttons.append(button)
         self.show_preset_values()
-        self.laser_note = QtWidgets.QLabel()
-        self.laser_note.setObjectName("dimLabel")
-        self.laser_note.setWordWrap(True)
-        # Hardware: is each device connected? Visible in every mode.
-        # A dot per device (green: connected), and right of it the device to use.
-        self.camera_dot = QtWidgets.QLabel()
-        self.board_dot = QtWidgets.QLabel()
-        self.obis_dot = QtWidgets.QLabel()
+        self.laser_note = note_label()
+
+        state_row = QtWidgets.QHBoxLayout()
+        state_row.setSpacing(2 * SIZE["padding"])
+        state_row.addWidget(self.emission_dot)
+        state_row.addWidget(self.gate_dot)
+        state_row.addStretch()
+        button_row = QtWidgets.QHBoxLayout()
+        for button in (self.emission_button, self.laser_button, self.park_button):
+            button_row.addWidget(button, stretch=1)
+        power_row = QtWidgets.QHBoxLayout()
+        power_row.addWidget(self.power_slider, stretch=1)
+        power_row.addWidget(self.power_spin)
+        preset_row = QtWidgets.QHBoxLayout()
+        for button in self.preset_buttons:
+            preset_row.addWidget(button, stretch=1)
+        # The power controls exist only with a USB link to the laser.
+        self.power_box = QtWidgets.QWidget()
+        power_layout = QtWidgets.QVBoxLayout(self.power_box)
+        power_layout.setContentsMargins(0, 0, 0, 0)
+        power_layout.setSpacing(SIZE["gap"])
+        power_layout.addLayout(field("Power", power_row))
+        power_layout.addLayout(field("Power presets (mW)", preset_row))
+
+        panel = Panel("Laser")
+        panel.body.addLayout(state_row)
+        panel.body.addLayout(button_row)
+        panel.body.addWidget(self.power_box)
+        panel.body.addWidget(self.laser_note)
+        return panel
+
+    def build_hardware_panel(self):
+        # Is each device connected? Visible in every mode. Per device: the
+        # device to use, and a dot with a word for its connection.
+        self.camera_dot = StatusDot()
+        self.board_dot = StatusDot()
+        self.obis_dot = StatusDot()
         self.camera_combo = QtWidgets.QComboBox()
         for name in CAMERA_NAMES:
             self.camera_combo.addItem(CAMERA_LABELS.get(name, name), name)
@@ -277,139 +366,80 @@ class MainWindow(QtWidgets.QMainWindow):
             self.laser_combo.findData(hardware_values(self.config.hardware)["laser"])
         )
         self.laser_combo.activated.connect(self.choose_laser)
-        self.hardware_note = QtWidgets.QLabel()  # why a device is not connected
-        self.hardware_note.setWordWrap(True)
-        theme.set_style_flag(self.hardware_note, "error", True)
+        self.hardware_note = note_label()  # why a device is not connected
+        self.hardware_note.setVisible(False)
         self.settings_button = QtWidgets.QPushButton("Settings")
-        theme.set_button_icon(self.settings_button, "settings")
+        self.settings_button.setIcon(icon("gear"))
         self.settings_button.setToolTip("Folders, camera, galvos and board, laser, fiber scan, online analysis")
         self.settings_button.clicked.connect(self.edit_settings)
 
-        hardware_box = QtWidgets.QGroupBox("Hardware")
-        hardware_grid = QtWidgets.QGridLayout(hardware_box)
-        for row, (label, dot, widget) in enumerate(
+        # The label is left of its field here, not above it: three more lines
+        # would make the left panel too tall for the screen of the rig.
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(SIZE["gap"])
+        grid.setVerticalSpacing(SIZE["gap"])
+        for row, (label, dot, combo) in enumerate(
             (
                 ("Camera", self.camera_dot, self.camera_combo),
                 ("DAQ", self.board_dot, self.board_combo),
                 ("OBIS", self.obis_dot, self.laser_combo),
             )
         ):
-            hardware_grid.addWidget(QtWidgets.QLabel(label), row, 0)
-            hardware_grid.addWidget(dot, row, 1)
-            hardware_grid.addWidget(widget, row, 2)
-        hardware_grid.addWidget(self.hardware_note, 3, 0, 1, 3)
-        hardware_grid.addWidget(self.settings_button, 4, 0, 1, 3)
-        hardware_grid.setColumnStretch(2, 1)
+            grid.addWidget(secondary_label(label), row, 0)
+            grid.addWidget(combo, row, 1)
+            grid.addWidget(dot, row, 2)
+        grid.setColumnStretch(1, 1)
+        panel = Panel("Hardware")
+        panel.body.addLayout(grid)
+        panel.body.addWidget(self.hardware_note)
+        panel.body.addWidget(self.settings_button)
+        return panel
 
-        laser_box = QtWidgets.QGroupBox("Laser")
-        button_row = QtWidgets.QHBoxLayout()
-        for button in (self.emission_button, self.laser_button, self.park_button):
-            button_row.addWidget(button, stretch=1)
-        power_row = QtWidgets.QHBoxLayout()
-        power_row.addWidget(self.power_slider, stretch=1)
-        power_row.addWidget(self.power_spin)
-        preset_row = QtWidgets.QHBoxLayout()
-        for button in self.preset_buttons:
-            preset_row.addWidget(button, stretch=1)
-        laser_layout = QtWidgets.QVBoxLayout(laser_box)
-        laser_layout.addLayout(button_row)
-        laser_layout.addLayout(power_row)
-        laser_layout.addLayout(preset_row)
-        laser_layout.addWidget(self.laser_note)
-
-        # Status
-        self.state_label = QtWidgets.QLabel()
-        self.state_label.setObjectName("stateLabel")
-        self.state_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.stack_name_label = QtWidgets.QLabel()
+    def build_status_panel(self):
+        self.stack_name_label = numbers_label()
         self.stack_name_label.setTextInteractionFlags(
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        # Small button right of the stack name: copies the stackID number.
-        self.copy_stack_id_button = QtWidgets.QToolButton()
-        theme.set_button_icon(self.copy_stack_id_button, "copy")
-        self.copy_stack_id_button.setAutoRaise(True)
+        # Right of the stack name: copies the stackID number.
+        self.copy_stack_id_button = QtWidgets.QPushButton("Copy")
+        set_kind(self.copy_stack_id_button, "quiet")
         self.copy_stack_id_button.setToolTip("Copy the stackID number to the clipboard")
         self.copy_stack_id_button.clicked.connect(self.copy_stack_id)
         stack_row = QtWidgets.QHBoxLayout()
         stack_row.setContentsMargins(0, 0, 0, 0)
         stack_row.addWidget(self.stack_name_label)
-        stack_row.addWidget(self.copy_stack_id_button)
         stack_row.addStretch()
-        self.frames_saved_label = QtWidgets.QLabel()
-        self.frames_dropped_label = QtWidgets.QLabel()
-        self.frame_rate_label = QtWidgets.QLabel()
-        self.disk_free_label = QtWidgets.QLabel()
+        stack_row.addWidget(self.copy_stack_id_button)
+        self.frames_saved_label = numbers_label()
+        self.frames_lost_dot = StatusDot("idle", "0")
+        self.frame_rate_label = numbers_label()
+        self.disk_free_label = numbers_label()
         # Display only: the save folder is changed in Settings > General.
         self.save_folder_label = PathLabel()
-        self.error_label = QtWidgets.QLabel()
-        self.error_label.setWordWrap(True)
-        theme.set_style_flag(self.error_label, "error", True)
 
-        status_box = QtWidgets.QGroupBox("Status")
-        status_form = QtWidgets.QFormLayout(status_box)
-        status_form.addRow(self.state_label)
-        status_form.addRow("Stack", stack_row)
-        status_form.addRow("Frames saved", self.frames_saved_label)
-        status_form.addRow("Dropped frames", self.frames_dropped_label)
-        status_form.addRow("Frame rate", self.frame_rate_label)
-        status_form.addRow("Free disk space", self.disk_free_label)
-        status_form.addRow("Save folder", self.save_folder_label)
-        status_form.addRow(self.error_label)
-
-        panel, layout = theme.make_side_panel()
-        layout.addWidget(acquisition_box)
-        layout.addWidget(laser_box)
-        layout.addWidget(hardware_box)
-        layout.addStretch()
-        layout.addWidget(status_box)
+        readouts = readout_grid()
+        add_readout(readouts, "Stack", stack_row)
+        add_readout(readouts, "Frames saved", self.frames_saved_label)
+        add_readout(readouts, "Frames lost", self.frames_lost_dot)
+        add_readout(readouts, "Frame rate", self.frame_rate_label)
+        add_readout(readouts, "Free disk space", self.disk_free_label)
+        add_readout(readouts, "Save folder", self.save_folder_label)
+        panel = Panel("Status")
+        panel.body.addLayout(readouts)
         return panel
 
     def build_mode_area(self):
-        """Image / Scan / Experiment setup / Traces switch on top, the chosen view underneath."""
-        self.image_mode_button = QtWidgets.QPushButton("Image")
-        self.scan_mode_button = QtWidgets.QPushButton("Scan")
-        self.protocol_mode_button = QtWidgets.QPushButton("Experiment setup")
-        self.trace_mode_button = QtWidgets.QPushButton("Traces")
-        theme.set_button_icon(self.image_mode_button, "image")
-        theme.set_button_icon(self.scan_mode_button, "crosshair")
-        theme.set_button_icon(self.protocol_mode_button, "zap")
-        theme.set_button_icon(self.trace_mode_button, "activity")
-        self.mode_buttons = QtWidgets.QButtonGroup(self)  # only one can be checked
-        mode_buttons = [
-            self.image_mode_button,
-            self.scan_mode_button,
-            self.protocol_mode_button,
-            self.trace_mode_button,
-        ]
-        for index, button in enumerate(mode_buttons):
-            button.setCheckable(True)
-            button.setMinimumWidth(120)
-            self.mode_buttons.addButton(button, index)
-        self.protocol_mode_button.setMinimumWidth(190)  # the longest name, bold while chosen
-        self.image_mode_button.setChecked(True)
-
-        self.mode_stack = QtWidgets.QStackedWidget()
-        self.mode_stack.addWidget(self.image_view)
-        self.mode_stack.addWidget(self.scan_view)
-        self.mode_stack.addWidget(self.protocol_view)
-        self.mode_stack.addWidget(self.trace_view)
-        self.mode_buttons.idClicked.connect(self.mode_stack.setCurrentIndex)
+        """Tabs: Image, Scan, Experiment setup and Traces, each with its own right panel."""
+        self.mode_tabs = QtWidgets.QTabWidget()
+        self.mode_tabs.addTab(self.image_view, "Image")
+        self.mode_tabs.addTab(self.scan_view, "Scan")
+        self.mode_tabs.addTab(self.protocol_view, "Experiment setup")
+        self.mode_tabs.addTab(self.trace_view, "Traces")
         # The "no ROIs" notice in trace mode has a button that leads to image mode.
-        self.trace_view.image_mode_requested.connect(self.image_mode_button.click)
-
-        switch_row = QtWidgets.QHBoxLayout()
-        for button in mode_buttons:
-            switch_row.addWidget(button)
-        switch_row.addStretch()
-
-        area = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(area)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(theme.ACTIVE_THEME.spacing_px)
-        layout.addLayout(switch_row)
-        layout.addWidget(self.mode_stack)
-        return area
+        self.trace_view.image_mode_requested.connect(
+            lambda: self.mode_tabs.setCurrentWidget(self.image_view)
+        )
+        return self.mode_tabs
 
     # ----- camera -----
 
@@ -824,6 +854,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def start_live(self):
         self.planned_frames = None
+        self.last_recording = None  # the top bar no longer says "Saved"
         try:
             self.recorder.start_preview()
         except Exception as error:
@@ -902,6 +933,8 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.planned_frames = started["total_frames"]
         self.experiment_running = True
+        self.loss_reported = False
+        self.last_recording = None
         self.set_experiment_end()
         return True
 
@@ -920,7 +953,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 f"Trial {status['trial']} of {status['n_trials']}: fiber {status['fiber']} "
                 f"{status['name']}, {status['power_mw']:g} mW"
             )
-        theme.set_style_flag(self.trial_label, "error", bool(status["error"]))
+        # An error of the protocol appeared by itself: it stays in the problem strip.
+        if status["error"] and status["error"] != self.reported_protocol_error:
+            self.problems.add(f"Protocol: {status['error']}")
+        self.reported_protocol_error = status["error"]
         self.trial_label.setText(text)
         self.trial_label.setVisible(True)
 
@@ -954,6 +990,8 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.planned_frames = n_frames
             self.experiment_running = True
+            self.loss_reported = False
+            self.last_recording = None
             self.set_experiment_end()
         self.update_status()
 
@@ -982,7 +1020,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if number == "":
             return
         QtWidgets.QApplication.clipboard().setText(number)
-        # Short confirmation next to the button.
+        # Short confirmation next to the button. Not an error, so it may go away by itself.
         position = self.copy_stack_id_button.mapToGlobal(self.copy_stack_id_button.rect().center())
         QtWidgets.QToolTip.showText(position, f"Copied {number}", self.copy_stack_id_button)
 
@@ -1022,7 +1060,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # The camera maximum can change with the camera mode (12 or 16 bit).
             self.image_view.set_saturation_level(self.camera.max_value)
             self.image_view.show_frame(frame)
-            if self.mode_stack.currentWidget() is self.scan_view:
+            if self.mode_tabs.currentWidget() is self.scan_view:
                 levels = (self.image_view.min_spin.value(), self.image_view.max_spin.value())
                 self.scan_view.show_frame(frame, levels)
 
@@ -1043,15 +1081,14 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.engine_loss_handled = True
         note = emergency_laser_off(self.config.hardware)
-        self.show_connection(self.camera_dot, False, CAMERA_LABELS.get(self.camera_name, self.camera_name))
+        self.camera_dot.set_status("error", "Not connected")
+        self.show_state("error", "Acquisition process ended")
         # Every control that talks to the process would now fail. Only the
         # camera dropdown stays: choosing a camera starts a new process.
         self.set_engine_controls_enabled(False)
-        QtWidgets.QMessageBox.critical(
-            self,
-            "Acquisition process ended",
+        self.problems.add(
             "The acquisition process has ended unexpectedly. " + (note or "")
-            + " Choose the camera again in the Hardware group, or restart FiberQuest.",
+            + " Choose the camera again in the Hardware group, or restart FiberQuest."
         )
 
     def set_engine_controls_enabled(self, enabled):
@@ -1110,28 +1147,32 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.hardware_note.text() != note:
             self.hardware_note.setText(note)
             self.hardware_note.setVisible(note != "")
+            if note:
+                self.problems.add(note)  # stays until acknowledged
 
     def show_laser_controls(self, laser, gate_open):
-        """The Emission and Gate buttons say their state; the power controls show
-        the laser's setting. With "Gate only" (no USB link) the emission button
-        and the power controls are hidden."""
-        self.laser_button.setText("Gate\nOPEN" if gate_open else "Gate\nclosed")
+        """The dots say the state of the emission and of the gate, the buttons
+        what a click does; the power controls show the laser's setting. With
+        "Gate only" (no USB link) the emission and the power controls are hidden."""
+        self.gate_dot.set_status("active" if gate_open else "idle", "Gate open" if gate_open else "Gate closed")
+        self.laser_button.setText("Close gate" if gate_open else "Open gate")
         usb = laser["laser"] != "none"
-        for widget in (self.emission_button, self.power_slider, self.power_spin, *self.preset_buttons):
+        for widget in (self.emission_dot, self.emission_button, self.power_box):
             widget.setVisible(usb)
         if not usb:
             return
         connected = laser["connected"]
         if not connected:
-            emission = "no link"
+            self.emission_dot.set_status("error", "Emission: no link")
         elif laser["emission_on"]:
-            emission = "ON"
+            self.emission_dot.set_status("active", "Emission on")
         elif laser["starting"]:
-            emission = "starting"
+            self.emission_dot.set_status("active", "Emission starting")
         else:
-            emission = "off"
-        self.emission_button.setText(f"Emission\n{emission}")
-        self.emission_button.setChecked(connected and (laser["emission_on"] or laser["starting"]))
+            self.emission_dot.set_status("idle", "Emission off")
+        emitting = connected and (laser["emission_on"] or laser["starting"])
+        self.emission_button.setText("Stop emission" if emitting else "Start emission")
+        self.emission_button.setChecked(emitting)
         self.emission_button.setEnabled(connected)
         # The number box and the slider run from the laser's lowest power to the max.
         if (self.power_spin.minimum(), self.power_spin.maximum()) != (laser["min_power_mw"], laser["max_power_mw"]):
@@ -1156,11 +1197,17 @@ class MainWindow(QtWidgets.QMainWindow):
             )
         for button, power_mw in zip(self.preset_buttons, self.config.laser_power_presets_mw):
             in_range = laser["min_power_mw"] <= power_mw <= laser["max_power_mw"]
-            # A preset outside the range is drawn dim, but it can still be held
-            # to save a new power in it.
-            theme.set_style_flag(button, "outOfRange", not in_range)
+            chosen = connected and abs(laser["power_setpoint_mw"] - power_mw) < 0.005
+            # A preset outside the range has a warning sign, but it can still
+            # be held to save a new power in it. The preset in use has a check mark.
+            if not in_range:
+                self.show_preset_icon(button, "warning")
+            elif chosen:
+                self.show_preset_icon(button, "check")
+            else:
+                self.show_preset_icon(button, "")
             button.setEnabled(can_set)
-            button.setChecked(connected and abs(laser["power_setpoint_mw"] - power_mw) < 0.005)
+            button.setChecked(chosen)
             button.setToolTip(
                 "Click: set this power. Hold for 1 s: save the current power here."
                 if in_range
@@ -1168,19 +1215,35 @@ class MainWindow(QtWidgets.QMainWindow):
                 "config/fiberquest.yaml). Hold for 1 s to save the current power here."
             )
 
-    def show_connection(self, dot, connected, tooltip=""):
-        """One dot of the Hardware group: green (connected), red (not connected)
-        or grey (FiberQuest has no link to this device, so it cannot tell)."""
-        colors = theme.ACTIVE_THEME
-        if connected is None:
-            color = colors.text_dim
+    def show_preset_icon(self, button, icon_name):
+        """The sign on a power preset button: "check", "warning" or "" for none."""
+        if self.preset_looks.get(button) == icon_name:
+            return
+        self.preset_looks[button] = icon_name
+        if icon_name == "warning":
+            button.setIcon(icon("warning", "warning"))
+        elif icon_name == "check":
+            button.setIcon(icon("check"))
         else:
-            color = colors.ok if connected else colors.danger
-            tooltip = f"{tooltip}: {'connected' if connected else 'not connected'}"
-        text = f'<span style="color: {color};">●</span>'
-        if dot.text() != text:
-            dot.setText(text)
+            button.setIcon(QtGui.QIcon())
+
+    def show_connection(self, dot, connected, tooltip=""):
+        """One dot of the Hardware group: green and "Connected", red and "Not
+        connected", or grey (FiberQuest has no link to this device, so it cannot tell)."""
+        if connected is None:
+            dot.set_status("idle", "No USB link")
+        elif connected:
+            dot.set_status("ok", "Connected")
+        else:
+            dot.set_status("error", "Not connected")
         dot.setToolTip(tooltip)
+
+    def show_state(self, status, text):
+        """The top bar: what the program is doing, as a dot and words."""
+        if (status, text) != self.shown_state:
+            self.shown_state = (status, text)
+            self.state_text = text
+            self.state_dot.set_status(status, text)
 
     def update_status(self):
         status = self.recorder.status()
@@ -1195,36 +1258,78 @@ class MainWindow(QtWidgets.QMainWindow):
             status = self.recorder.status()
             running = status["running"]
 
+        lost = status["frames_dropped"]
         if recording:
-            self.state_label.setText("RECORDING")
+            # Kept for the top bar after the recording has ended.
+            self.last_recording = {
+                "stack_name": status["stack_name"],
+                "frames_saved": status["frames_saved"],
+                "frames_lost": max(lost, (self.last_recording or {}).get("frames_lost", 0)),
+                "error": status["error"],
+            }
+            if lost > 0 and not self.loss_reported:
+                self.loss_reported = True
+                self.problems.add(
+                    f"Frames are being lost in {status['stack_name']}. The count is in the Status group."
+                )
+        elif self.is_recording:
+            # The recording has just ended.
+            last = self.last_recording
+            last["frames_saved"] = status["frames_saved"]
+            last["error"] = last["error"] or status["error"]
+            if last["frames_lost"] > 0:
+                self.problems.add(
+                    f"{last['stack_name']} was saved with {last['frames_lost']} frames lost."
+                )
+        if status["error"] and status["error"] != self.reported_error:
+            self.problems.add(f"Acquisition error: {status['error']}")
+        self.reported_error = status["error"]
+
+        last = self.last_recording
+        if recording:
+            self.show_state("active", "Recording")
         elif running:
-            self.state_label.setText("Live (not saving)")
+            self.show_state("idle", "Live, not saving")
+        elif last is None:
+            self.show_state("idle", "Idle")
+        elif last["frames_lost"] > 0:
+            self.show_state("error", f"Saved with {last['frames_lost']} frames lost")
+        elif last["error"]:
+            self.show_state("error", "Stopped with an error")
         else:
-            self.state_label.setText("Stopped")
-        theme.set_style_flag(self.state_label, "recording", recording)
+            self.show_state("ok", "Saved")
+
+        if self.planned_frames is None:
+            frames_text = str(status["frames_saved"])
+        else:
+            frames_text = f"{status['frames_saved']} / {self.planned_frames}"
+        if recording or (last is not None and not running):
+            self.bar_file_label.setText(f"{last['stack_name']}   {frames_text} frames saved")
+        else:
+            self.bar_file_label.setText("")
 
         self.stack_name_label.setText(str(status["stack_name"] or "-"))
         self.copy_stack_id_button.setEnabled(bool(status["stack_name"]))
-        if self.planned_frames is None:
-            self.frames_saved_label.setText(str(status["frames_saved"]))
-        else:
-            self.frames_saved_label.setText(f"{status['frames_saved']} / {self.planned_frames}")
-        dropped = status["frames_dropped"]
-        self.frames_dropped_label.setText(str(dropped))
-        theme.set_style_flag(self.frames_dropped_label, "warning", dropped > 0)
+        self.frames_saved_label.setText(frames_text)
+        if lost != self.shown_lost:
+            self.shown_lost = lost
+            # Frames lost in Live were never going to be saved: grey, not red.
+            if lost == 0:
+                self.frames_lost_dot.set_status("ok" if recording else "idle", "0")
+            else:
+                self.frames_lost_dot.set_status("error" if recording else "idle", str(lost))
         self.frame_rate_label.setText(f"{status['frame_rate_hz']:.1f} Hz")
         self.disk_free_label.setText(f"{status['disk_free_gb']:.1f} GB")
         if self.save_folder_label.full_text != str(self.config.save_folder):
             self.save_folder_label.set_path(self.config.save_folder)
-        self.error_label.setText(f"Error: {status['error']}" if status["error"] else "")
 
         # The button of the mode that runs reads "Stop"; the other one is disabled.
         live = running and not recording
-        self.show_button(self.live_button, "Stop" if live else "Live", "square" if live else "play", live)
+        self.show_button(self.live_button, "Stop" if live else "Live", "stop" if live else "play", live)
         self.show_button(
             self.experiment_button,
             "Stop" if recording else "Experiment",
-            "square" if recording else "circle",
+            "stop" if recording else "record",
             recording,
         )
         self.live_button.setEnabled(not recording)
@@ -1238,21 +1343,35 @@ class MainWindow(QtWidgets.QMainWindow):
 
         if recording != self.is_recording:
             self.is_recording = recording
+            self.shown_lost = None  # the dot of the lost frames is red only while recording
             self.image_view.set_locked(recording)
             self.protocol_view.set_locked(recording)
         self.update_duration_label()
 
     def show_button(self, button, text, icon_name, running):
-        """Text, icon and color of the Live or Experiment button (red while it runs)."""
+        """Text and icon of the Live or Experiment button.
+
+        Experiment is the main action of the window (the one accent button)
+        while it can start a recording. A button that reads "Stop" is a normal
+        button: red is kept for errors and for actions that destroy something.
+        """
         look = (text, icon_name, running)
         if self.button_looks.get(button) == look:
             return
         self.button_looks[button] = look
         button.setText(text)
-        theme.set_button_icon(button, icon_name, theme.ACTIVE_THEME.on_color_text)
-        theme.set_style_flag(button, "running", running)
+        is_main_action = button is self.experiment_button and not running
+        set_kind(button, "primary" if is_main_action else "")
+        button.setIcon(icon(icon_name, "on_accent" if is_main_action else "text"))
 
     def closeEvent(self, event):
+        if self.engine.is_alive() and self.recorder.status()["recording"]:
+            answer = QtWidgets.QMessageBox.question(
+                self, "Stop recording?", "A recording is running. Stop it and close?"
+            )
+            if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
         self.timer.stop()
         self.engine.close()  # stops acquisition, closes the files and the camera
         event.accept()

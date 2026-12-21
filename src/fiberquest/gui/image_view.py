@@ -14,10 +14,22 @@ from PyQt6 import QtCore, QtWidgets
 from fiberquest.engine import fiber_sets
 from fiberquest.engine.config import Config
 from fiberquest.engine.traces import Roi, number_rois
-from fiberquest.gui import theme
+from labstyle import COLOR, SIZE, Panel, StatusDot, icon, set_kind
+
+from fiberquest.gui.parts import (
+    dashed_pen,
+    default_roi_color,
+    field,
+    numbers_label,
+    see_through,
+    side_column,
+    solid_pen,
+)
 from fiberquest.gui.roi_list import RoiList
 
 DEFAULT_RADIUS = 20.0
+# Width of the number boxes of the contrast, the same as in labstyle's SliderWithBox.
+LEVEL_BOX_WIDTH = 96
 NO_FIBER_SET = "(none)"
 
 
@@ -62,14 +74,13 @@ class ImageView(QtWidgets.QWidget):
         self.image_plot.addItem(self.image_item)
         # In full frame: the region an experiment records, as a dashed rectangle.
         self.recorded_region_item = QtWidgets.QGraphicsRectItem()
-        self.recorded_region_item.setPen(
-            pg.mkPen(theme.ACTIVE_THEME.plot_axis, width=1, style=QtCore.Qt.PenStyle.DashLine)
-        )
+        self.recorded_region_item.setPen(dashed_pen())
         self.recorded_region_item.setVisible(False)
         self.image_plot.addItem(self.recorded_region_item)
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SIZE["gap"])
         layout.addWidget(self.graphics)
         layout.addWidget(self.build_right_panel())
         self.refresh_fiber_set_combo()
@@ -77,8 +88,12 @@ class ImageView(QtWidgets.QWidget):
         self.roi_colors_changed.connect(self.set_modified)
 
     def build_right_panel(self):
-        colors = theme.ACTIVE_THEME
+        column, layout = side_column()
+        layout.addWidget(self.build_contrast_panel())
+        layout.addWidget(self.build_roi_panel(), stretch=1)
+        return column
 
+    def build_contrast_panel(self):
         # Contrast: automatic, or minimum and maximum set by hand
         self.auto_check = QtWidgets.QCheckBox("Auto (every frame)")
         self.auto_check.setChecked(True)
@@ -99,59 +114,64 @@ class ImageView(QtWidgets.QWidget):
         self.histogram_plot.hideButtons()
         self.histogram_plot.getPlotItem().hideAxis("left")
         self.histogram_plot.setLogMode(y=True)  # the dark background has most pixels
-        self.histogram_curve = self.histogram_plot.plot(pen=pg.mkPen(colors.plot_axis))
+        self.histogram_curve = self.histogram_plot.plot(pen=solid_pen("text_secondary"))
         self.levels_region = pg.LinearRegionItem(
             movable=False,
-            brush=theme.see_through_brush(colors.plot_axis),
-            pen=pg.mkPen(colors.selected_roi),
+            brush=see_through("text_secondary"),
+            pen=solid_pen("text"),
         )
         self.histogram_plot.addItem(self.levels_region)
 
-        self.saturation_label = QtWidgets.QLabel("No image yet")
-        self.saturation_label.setWordWrap(True)
+        # Is the camera saturated: a dot with a word, and the brightest pixel as a number.
+        self.saturated = None  # what the dot shows now: None (no image yet), True or False
+        self.saturation_dot = StatusDot("idle", "No image yet")
+        self.brightest_label = numbers_label()
 
-        contrast_box = QtWidgets.QGroupBox("Contrast")
-        contrast_layout = QtWidgets.QGridLayout(contrast_box)
-        contrast_layout.addWidget(self.auto_check, 0, 0, 1, 3)
-        contrast_layout.addWidget(QtWidgets.QLabel("Min"), 1, 0)
-        contrast_layout.addWidget(self.min_slider, 1, 1)
-        contrast_layout.addWidget(self.min_spin, 1, 2)
-        contrast_layout.addWidget(QtWidgets.QLabel("Max"), 2, 0)
-        contrast_layout.addWidget(self.max_slider, 2, 1)
-        contrast_layout.addWidget(self.max_spin, 2, 2)
-        contrast_layout.addWidget(self.histogram_plot, 3, 0, 1, 3)
-        contrast_layout.addWidget(self.saturation_label, 4, 0, 1, 3)
+        min_row = QtWidgets.QHBoxLayout()
+        min_row.addWidget(self.min_slider, stretch=1)
+        min_row.addWidget(self.min_spin)
+        max_row = QtWidgets.QHBoxLayout()
+        max_row.addWidget(self.max_slider, stretch=1)
+        max_row.addWidget(self.max_spin)
+        panel = Panel("Contrast")
+        panel.body.addWidget(self.auto_check)
+        panel.body.addLayout(field("Black level (counts)", min_row))
+        panel.body.addLayout(field("White level (counts)", max_row))
+        panel.body.addWidget(self.histogram_plot)
+        panel.body.addWidget(self.saturation_dot)
+        panel.body.addWidget(self.brightest_label)
+        return panel
 
+    def build_roi_panel(self):
         # ROI list and buttons
         self.roi_list = RoiList(editable_names=True)
         self.roi_list.name_edited.connect(self.on_name_edited)
-        self.roi_list.currentRowChanged.connect(self.on_list_row_changed)
+        self.roi_list.current_row_changed.connect(self.on_list_row_changed)
         self.roi_list.color_picked.connect(self.set_roi_color)
-        self.add_button = QtWidgets.QPushButton("New")
+        self.add_button = QtWidgets.QPushButton("Add ROI")
         self.rename_button = QtWidgets.QPushButton("Rename")
-        self.delete_button = QtWidgets.QPushButton("Delete")
-        # Fiber set: the dropdown chooses a saved set. Three small buttons next to
-        # it: new set from the ROIs on the image, save to the set in use, delete it.
+        self.delete_button = QtWidgets.QPushButton("Remove")
+        self.add_button.setToolTip("Add an ROI at the middle of the image")
+        self.rename_button.setToolTip("Type a new name for the selected ROI")
+        self.delete_button.setToolTip("Take the selected ROI off the image")
+        # Fiber set: the dropdown chooses a saved set. Under it three buttons:
+        # new set from the ROIs on the image, save to the set in use, delete it.
         self.fiber_set_combo = QtWidgets.QComboBox()
         self.fiber_set_combo.activated.connect(self.on_fiber_set_chosen)
-        self.new_set_button = QtWidgets.QToolButton()
-        self.new_set_button.setIcon(theme.icon("plus"))
+        self.new_set_button = QtWidgets.QPushButton("New set")
         self.new_set_button.setToolTip("New fiber set from the ROIs on the image")
         self.new_set_button.clicked.connect(self.save_as_new_fiber_set)
-        self.save_button = QtWidgets.QToolButton()
-        self.save_button.setIcon(theme.icon("save"))
+        self.save_button = QtWidgets.QPushButton("Save set")
+        self.save_button.setIcon(icon("floppy-disk"))
         self.save_button.setToolTip("Save the ROIs to this fiber set")
         self.save_button.clicked.connect(self.save_fiber_set)
-        self.delete_set_button = QtWidgets.QToolButton()
-        self.delete_set_button.setIcon(theme.icon("trash-2"))
+        # Deleting a saved set cannot be undone: a danger button.
+        self.delete_set_button = QtWidgets.QPushButton("Delete set")
+        set_kind(self.delete_set_button, "danger")
         self.delete_set_button.setToolTip("Delete this fiber set")
         self.delete_set_button.clicked.connect(self.delete_fiber_set)
-        self.modified_label = QtWidgets.QLabel("Changed, not saved")
-        self.modified_label.setAlignment(
-            QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
-        )
+        self.modified_label = StatusDot("warning", "Changed, not saved")
         self.modified_label.setVisible(False)
-        theme.set_style_flag(self.modified_label, "warning", True)
         # Shown while the ROIs are locked after a fiber scan.
         self.unlock_button = QtWidgets.QPushButton("Unlock the ROIs")
         self.unlock_button.setToolTip(
@@ -162,50 +182,44 @@ class ImageView(QtWidgets.QWidget):
         self.unlock_button.clicked.connect(self.release_scan_lock)
         self.move_all_check = QtWidgets.QCheckBox("Move together")
         self.move_all_check.setToolTip("Dragging one ROI moves all of them by the same amount")
-        theme.set_button_icon(self.add_button, "plus")
-        theme.set_button_icon(self.rename_button, "pencil")
-        theme.set_button_icon(self.delete_button, "trash-2")
         self.add_button.clicked.connect(self.add_fiber_roi)
         self.rename_button.clicked.connect(self.rename_selected)
         self.delete_button.clicked.connect(self.delete_selected)
 
-        roi_box = QtWidgets.QGroupBox("ROIs")
         set_row = QtWidgets.QHBoxLayout()
-        set_row.setSpacing(4)
-        set_row.addWidget(self.fiber_set_combo, stretch=1)
-        set_row.addWidget(self.new_set_button)
-        set_row.addWidget(self.save_button)
-        set_row.addWidget(self.delete_set_button)
-        # Under it: the move toggle at the left, the "not saved" warning at the right.
+        for button in (self.new_set_button, self.save_button, self.delete_set_button):
+            set_row.addWidget(button, stretch=1)
+        # Under it: the move check box at the left, the "not saved" warning at the right.
         note_row = QtWidgets.QHBoxLayout()
         note_row.addWidget(self.move_all_check)
         note_row.addStretch()
         note_row.addWidget(self.modified_label)
         button_row = QtWidgets.QHBoxLayout()
-        button_row.setSpacing(4)  # three buttons have to fit in the narrow panel
-        button_row.addWidget(self.add_button)
-        button_row.addWidget(self.rename_button)
-        button_row.addWidget(self.delete_button)
+        for button in (self.add_button, self.rename_button, self.delete_button):
+            button_row.addWidget(button, stretch=1)
 
-        roi_layout = QtWidgets.QVBoxLayout(roi_box)
-        roi_layout.addWidget(QtWidgets.QLabel("Fiber set"))
-        roi_layout.addLayout(set_row)
-        roi_layout.addLayout(note_row)
-        roi_layout.addWidget(self.roi_list, stretch=1)
-        roi_layout.addLayout(button_row)
-        roi_layout.addWidget(self.unlock_button)
-
-        panel, layout = theme.make_side_panel()
-        layout.addWidget(contrast_box)
-        layout.addWidget(roi_box, stretch=1)
+        panel = Panel("ROIs")
+        panel.body.addLayout(field("Fiber set", self.fiber_set_combo))
+        panel.body.addLayout(set_row)
+        panel.body.addLayout(note_row)
+        panel.body.addWidget(self.roi_list, stretch=1)
+        panel.body.addLayout(button_row)
+        panel.body.addWidget(self.unlock_button)
         return panel
 
     # ----- contrast -----
 
     def make_level_controls(self):
-        """A slider and a number box that always show the same value."""
+        """A slider and a number box that always show the same value.
+
+        Not SliderWithBox from labstyle: the levels are also set by the program
+        (automatic contrast, another camera mode), which SliderWithBox (v1.0.0)
+        cannot do.
+        """
         slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
         spin = QtWidgets.QSpinBox()
+        spin.setFixedWidth(LEVEL_BOX_WIDTH)
+        spin.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
         slider.setEnabled(False)
         spin.setEnabled(False)
         slider.valueChanged.connect(spin.setValue)
@@ -271,15 +285,14 @@ class ImageView(QtWidgets.QWidget):
             self.histogram_curve.setData(bin_centres, counts + 1)  # + 1 for the log axis
 
         brightest = int(frame.max())
-        if brightest >= self.saturation_level:
-            self.saturation_label.setText(
-                f"SATURATED: brightest pixel {brightest} (maximum {self.saturation_level})"
-            )
-        else:
-            self.saturation_label.setText(
-                f"Brightest pixel {brightest} (maximum {self.saturation_level})"
-            )
-        theme.set_style_flag(self.saturation_label, "warning", brightest >= self.saturation_level)
+        saturated = brightest >= self.saturation_level
+        if saturated != self.saturated:
+            self.saturated = saturated
+            if saturated:
+                self.saturation_dot.set_status("warning", "Saturated")
+            else:
+                self.saturation_dot.set_status("ok", "Not saturated")
+        self.brightest_label.setText(f"Brightest pixel {brightest} of {self.saturation_level} counts")
 
     # ----- ROIs -----
 
@@ -382,14 +395,17 @@ class ImageView(QtWidgets.QWidget):
             self.roi_list.setCurrentRow(self.circles.index(self.selected_circle))
 
     def default_color(self, is_background):
-        """Color of a new ROI: the first trace color that no other ROI uses yet."""
+        """Color of a new ROI: the first plot color of the lab style that no other ROI uses yet.
+
+        The user can pick any other color with the color button of the ROI.
+        """
         if is_background:
-            return theme.ACTIVE_THEME.background_roi
+            return COLOR["text_secondary"]
         used = [circle.roi_color for circle in self.circles]
-        for color in theme.ACTIVE_THEME.trace_colors:
-            if color not in used:
-                return color
-        return theme.trace_color(len(self.circles))
+        for index in range(len(self.circles) + 1):
+            if default_roi_color(index) not in used:
+                return default_roi_color(index)
+        return default_roi_color(len(self.circles))
 
     def normal_pen(self, circle):
         """Pen of a circle that is not selected: its own color."""
@@ -533,7 +549,7 @@ class ImageView(QtWidgets.QWidget):
         self.unlock_button.setEnabled(not self.recording_locked)
         for circle in self.circles:
             self.apply_lock(circle)
-        self.roi_list.editable_names = not locked
+        self.roi_list.set_editable_names(not locked)
         self.add_button.setEnabled(not locked)
         self.rename_button.setEnabled(not locked)
         self.delete_button.setEnabled(not locked)

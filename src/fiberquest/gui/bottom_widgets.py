@@ -22,7 +22,7 @@ from PyQt6 import QtCore, QtWidgets
 
 from fiberquest.engine.aligned import TrialStore, trial_dff
 from fiberquest.engine.camera import Setting
-from fiberquest.gui import theme
+from fiberquest.gui.parts import secondary_label, solid_pen
 
 
 class OnlineAnalysisPanel(QtWidgets.QWidget):
@@ -44,11 +44,14 @@ class OnlineAnalysisPanel(QtWidgets.QWidget):
 
         # Top row: the panel's own controls at the left, the switch at the right.
         self.controls_row = QtWidgets.QHBoxLayout()
-        self.message_label = QtWidgets.QLabel()
-        self.on_button = QtWidgets.QPushButton("On")
+        self.message_label = secondary_label()
+        # The button says what a click does; the text at its left says the state.
+        self.on_button = QtWidgets.QPushButton("Switch off")
         self.on_button.setCheckable(True)
         self.on_button.setChecked(True)
-        self.on_button.setToolTip("Switch this online analysis on or off")
+        self.on_button.setToolTip(
+            "Switch this online analysis on or off. While off it does no work and forgets its data."
+        )
         self.on_button.toggled.connect(self.set_on)
         top_row = QtWidgets.QHBoxLayout()
         top_row.addLayout(self.controls_row)
@@ -73,7 +76,7 @@ class OnlineAnalysisPanel(QtWidgets.QWidget):
             return
         self.is_on = on
         self.on_button.setChecked(on)
-        self.on_button.setText("On" if on else "Off")
+        self.on_button.setText("Switch off" if on else "Switch on")
         self.content.setEnabled(on)
         self.clear()
         self.redraw()
@@ -207,7 +210,7 @@ class TriggerAlignedPanel(OnlineAnalysisPanel):
         plot.showGrid(x=True, y=True, alpha=0.2)
         plot.setLabel("bottom", "Frames from trigger")
         plot.getAxis("left").enableAutoSIPrefix(False)  # plain numbers, same in all plots
-        plot.addItem(pg.InfiniteLine(0, pen=pg.mkPen(theme.ACTIVE_THEME.plot_axis)))
+        plot.addItem(pg.InfiniteLine(0, pen=solid_pen("text_secondary")))
         return plot
 
     def redraw(self):

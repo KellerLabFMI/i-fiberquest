@@ -21,6 +21,7 @@ The full specification is in `docs/specification.md`. Read the relevant section 
   Modules: `camera`, `daq`, `laser`, `protocol`, `calibration`, `recording`, `traces`, `files`.
   `daq` holds the board for the galvo mirrors and the laser gate; `waveforms` the standard galvo waveforms.
 - `src/fiberquest/gui/`: PyQt6 + pyqtgraph. Only shows engine data and sends commands to the engine.
+- `labstyle/`: the lab GUI style, an unchanged copy. Never edit it; a new version replaces the whole folder.
 - Every device (camera, board, laser) has one common interface plus a simulated version, so the code runs and is tested away from the rig.
 - The camera settings form is built from the settings list the camera module reports. A new camera needs no GUI change.
 - All settings live in text configuration files.
@@ -38,6 +39,15 @@ Photometrics Prime 95B (PyVCAM, triggered by the NI board), Thorlabs GVS002 galv
 - Laser off on stop, on close, and on any error. Never exceed the max power from the config file.
 - Files must stay valid if a recording is stopped early.
 - Output file formats (`.pid`, `.pii`, `.lvd`, `.ach`, stackID): `.claude/rules/file-formats.md`.
+
+## GUI style
+
+This GUI follows the Keller lab GUI guidelines v1.0.0 (https://github.com/KellerLabFMI/i-gui-guidelines). Spec section 8.14 lists how.
+
+- All looks come from `labstyle` (`set_kind`, `set_state`, `icon`, `Panel`, `StatusDot`, `ProblemStrip`, `COLOR`, `SIZE`). No color codes, `setStyleSheet` or `QFont(` in `src/fiberquest`; `tests/test_gui_style.py` checks this.
+- Use only the icons that ship with `labstyle`. Do not add icon files.
+- Shared helpers for the views (label above a field, readout rows, pens) are in `gui/parts.py`.
+- An error that appears by itself goes to the problem strip (`window.problems.add`). An error that answers a click may be a dialog.
 
 ## Code style
 

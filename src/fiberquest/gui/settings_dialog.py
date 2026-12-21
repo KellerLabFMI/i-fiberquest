@@ -1,7 +1,8 @@
-"""The one settings window, with one tab per subject.
+"""The one settings window, with one section per subject.
 
-Tabs: General (folders), Camera, Galvos and board, Opto laser, Fiber scan, and
-one tab per online analysis panel. Which camera and which board are used is
+The sections are listed at the left: General (folders), Camera, Experiment
+acquisition, Galvos and board, Opto laser, Fiber scan, and one section per
+online analysis panel. Which camera and which board are used is
 not here: that is chosen in the Hardware group of the left panel.
 
 The window only collects what was changed. The main window applies it
@@ -10,6 +11,8 @@ The window only collects what was changed. The main window applies it
 
 from PyQt6 import QtWidgets
 
+from labstyle import SIZE, icon, set_kind
+
 from fiberquest.engine.daq import list_hardware_settings
 from fiberquest.engine.recipe import (
     CAMERA_SETTINGS_OF_THE_RECIPE,
@@ -17,9 +20,13 @@ from fiberquest.engine.recipe import (
     list_recipe_settings,
     recipe_from_values,
 )
+from fiberquest.gui.parts import field, note_label
 from fiberquest.gui.settings_form import SettingsForm
 
-# Tabs with board settings: (group in daq.list_hardware_settings, tab title, note).
+# Width of the list of sections at the left of the window.
+SECTION_LIST_WIDTH = 210
+
+# Sections with board settings: (group in daq.list_hardware_settings, title, note).
 HARDWARE_TABS = [
     (
         "galvos",
@@ -47,15 +54,14 @@ HARDWARE_TABS = [
 
 
 def make_page(form, note=""):
-    """A tab page: the form at the top, a note under it."""
+    """The page of one section: the form at the top, a note under it."""
     page = QtWidgets.QWidget()
     layout = QtWidgets.QVBoxLayout(page)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(SIZE["padding"])
     layout.addWidget(form)
     if note:
-        label = QtWidgets.QLabel(note)
-        label.setWordWrap(True)
-        label.setObjectName("dimLabel")
-        layout.addWidget(label)
+        layout.addWidget(note_label(note))
     layout.addStretch()
     return page
 
@@ -72,10 +78,15 @@ class SettingsDialog(QtWidgets.QDialog):
         self.analysis_widgets = analysis_widgets
         self.apply_function = apply_function
 
-        self.tabs = QtWidgets.QTabWidget()
-        self.tabs.addTab(self.build_general_page(), "General")
+        # Many sections: a list at the left, the page of the chosen one at the right.
+        self.section_list = QtWidgets.QListWidget()
+        set_kind(self.section_list, "sidelist")
+        self.section_list.setFixedWidth(SECTION_LIST_WIDTH)
+        self.pages = QtWidgets.QStackedWidget()
+        self.section_list.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.add_section(self.build_general_page(), "General")
         self.camera_form = SettingsForm()
-        self.tabs.addTab(make_page(self.camera_form), "Camera")
+        self.add_section(make_page(self.camera_form), "Camera")
         self.recipe_form = SettingsForm()
         self.recipe_budget_label = QtWidgets.QLabel()
         self.recipe_budget_label.setWordWrap(True)
@@ -86,40 +97,60 @@ class SettingsDialog(QtWidgets.QDialog):
             "holds the exposure, the readout, one laser pulse and the margin.",
         )
         recipe_page.layout().insertWidget(recipe_page.layout().count() - 1, self.recipe_budget_label)
-        self.tabs.addTab(recipe_page, "Experiment acquisition")
+        self.add_section(recipe_page, "Experiment acquisition")
         self.hardware_forms = []
         for group, title, note in HARDWARE_TABS:
             form = SettingsForm()
             self.hardware_forms.append((group, form))
-            self.tabs.addTab(make_page(form, note), title)
+            self.add_section(make_page(form, note), title)
         self.analysis_forms = []
         for widget in analysis_widgets:
             form = SettingsForm()
             self.analysis_forms.append(form)
             note = "Changing these settings clears the trials collected so far."
-            self.tabs.addTab(make_page(form, note), widget.title)
+            self.add_section(make_page(form, note), widget.title)
+        self.section_list.setCurrentRow(0)
         self.fill()
 
-        buttons = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.StandardButton.Ok
-            | QtWidgets.QDialogButtonBox.StandardButton.Apply
-            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Apply).clicked.connect(self.apply)
+        # The main action is at the right.
+        self.cancel_button = QtWidgets.QPushButton("Cancel")
+        set_kind(self.cancel_button, "quiet")
+        self.apply_button = QtWidgets.QPushButton("Apply")
+        self.save_button = QtWidgets.QPushButton("Apply and close")
+        set_kind(self.save_button, "primary")
+        self.save_button.setDefault(True)
+        self.cancel_button.clicked.connect(self.reject)
+        self.apply_button.clicked.connect(self.apply)
+        self.save_button.clicked.connect(self.accept)
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.addStretch()
+        buttons.addWidget(self.cancel_button)
+        buttons.addWidget(self.apply_button)
+        buttons.addWidget(self.save_button)
 
+        sections = QtWidgets.QHBoxLayout()
+        sections.setSpacing(SIZE["padding"])
+        sections.addWidget(self.section_list)
+        sections.addWidget(self.pages, stretch=1)
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(self.tabs)
-        layout.addWidget(buttons)
-        self.setMinimumWidth(760)
+        layout.setSpacing(SIZE["padding"])
+        layout.addLayout(sections, stretch=1)
+        layout.addLayout(buttons)
+        self.setMinimumSize(860, 520)
 
     # ----- building -----
+
+    def add_section(self, page, title):
+        self.pages.addWidget(page)
+        self.section_list.addItem(title)
 
     def build_general_page(self):
         # Paths cannot be typed; they are changed only with the Browse buttons.
         self.path_edits = {}
-        form = QtWidgets.QFormLayout()
+        page = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SIZE["gap"])
         for name, label, is_folder in (
             ("save_folder", "Save folder", True),
             ("stack_id_file", "StackID file", False),
@@ -130,6 +161,7 @@ class SettingsDialog(QtWidgets.QDialog):
             edit.setReadOnly(True)
             edit.textChanged.connect(edit.setToolTip)
             browse_button = QtWidgets.QPushButton("Browse")
+            browse_button.setIcon(icon("folder-open"))
             # The default values keep the name, label and kind of this turn of the loop.
             browse_button.clicked.connect(
                 lambda checked, name=name, label=label, is_folder=is_folder: self.browse(
@@ -139,11 +171,8 @@ class SettingsDialog(QtWidgets.QDialog):
             row = QtWidgets.QHBoxLayout()
             row.addWidget(edit)
             row.addWidget(browse_button)
-            form.addRow(label, row)
+            layout.addLayout(field(label, row))
             self.path_edits[name] = edit
-        page = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.addLayout(form)
         layout.addStretch()
         return page
 
@@ -161,7 +190,7 @@ class SettingsDialog(QtWidgets.QDialog):
             edit.setText(path)
 
     def fill(self):
-        """Show the values as they are now in every tab."""
+        """Show the values as they are now in every section."""
         for name, edit in self.path_edits.items():
             edit.setText(str(getattr(self.config, name)))
         # Exposure, frame rate and region belong to the experiment recipe.

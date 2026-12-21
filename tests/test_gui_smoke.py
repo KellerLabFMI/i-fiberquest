@@ -15,19 +15,35 @@ def process_events_for(app, seconds):
         time.sleep(0.01)
 
 
+def start_app():
+    """The Qt application with the lab style, as gui/app.py sets it up."""
+    from PyQt6 import QtWidgets
+
+    from labstyle import apply_plot_style, apply_style
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    apply_style(app)
+    apply_plot_style()
+    return app
+
+
+def close_window(window):
+    """Close the main window. A recording is stopped first, because closing
+    during a recording asks the user, and nobody answers in a test."""
+    if window.engine.is_alive():
+        window.recorder.stop()
+    window.close()
+
+
 def test_gui_live_rois_modes_and_experiment(tmp_path):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-    from PyQt6 import QtWidgets
 
     from fiberquest.engine.engine_process import EngineProcess
     from fiberquest.engine.config import Config
     from fiberquest.engine.traces import Roi
     from fiberquest.gui.main_window import MainWindow
-    from fiberquest.gui.theme import apply_theme
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    apply_theme(app)
+    app = start_app()
 
     config = Config(
         save_folder=str(tmp_path / "data"),
@@ -56,10 +72,19 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert window.duration_label.text().startswith("0.8 s, until ")
         assert window.config.no_stimulation_ms == 800
 
+        # The top bar says in words what the program does. Experiment is the
+        # one main action of the window; nothing is reported as a problem.
+        assert window.state_text == "Idle"
+        assert window.experiment_button.property("kind") == "primary"
+        assert not window.live_button.property("kind")
+        assert window.problems.isHidden()
+
         # Live view
         window.live_button.click()
         process_events_for(app, 1.0)
         assert window.recorder.status()["running"]
+        assert window.state_text == "Live, not saving"
+        assert window.bar_file_label.text() == ""
         frame = image_view.image_item.image
         assert frame is not None and frame.ndim == 2
         # Live shows the region of the experiment recipe.
@@ -96,14 +121,13 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert trace_view.curves[0].name() == "left"
 
         # The trace buffers fill while the image mode is shown.
-        assert window.mode_stack.currentWidget() is image_view
+        assert window.mode_tabs.currentWidget() is image_view
         process_events_for(app, 1.0)
         assert trace_view.values.shape[1] == 3
         assert len(trace_view.frame_numbers) > 5
 
         # Trace mode, with every display setting used once
-        window.trace_mode_button.click()
-        assert window.mode_stack.currentWidget() is trace_view
+        window.mode_tabs.setCurrentWidget(trace_view)
         trace_view.layout_combo.setCurrentText("Stacked")
         trace_view.samples_spin.setValue(20)
         trace_view.y_auto_check.setChecked(False)
@@ -114,7 +138,7 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
 
         # Full frame: Live shows the whole sensor, the ROIs stay on the same sensor place,
         # and the fiber set does not count as changed by this.
-        window.image_mode_button.click()
+        window.mode_tabs.setCurrentWidget(image_view)
         before = image_view.get_rois()[0]
         was_modified = image_view.modified
         window.full_frame_button.click()
@@ -131,7 +155,7 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         back = image_view.get_rois()[0]
         assert (back.x, back.y) == (before.x, before.y)
         assert not image_view.recorded_region_item.isVisible()
-        window.trace_mode_button.click()
+        window.mode_tabs.setCurrentWidget(trace_view)
 
         # While Live runs its button reads "Stop" and Experiment is disabled.
         assert window.live_button.text().strip() == "Stop" and not window.experiment_button.isEnabled()
@@ -150,7 +174,12 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         process_events_for(app, 0.3)
         status = window.recorder.status()
         assert status["recording"], status
-        assert window.state_label.text() == "RECORDING"
+        # While recording: "Recording" in words, the stack name and a counter
+        # of saved frames. The button reads Stop and is not red or accented.
+        assert window.state_text == "Recording"
+        assert status["stack_name"] in window.bar_file_label.text()
+        assert window.bar_file_label.text().endswith("/ 40 frames saved")
+        assert not window.experiment_button.property("kind")
         assert not window.camera_combo.isEnabled()
         assert not window.settings_button.isEnabled()
         assert not image_view.circles[0].translatable
@@ -162,7 +191,9 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert status["error"] is None
         assert status["frames_saved"] == 40
         assert window.frames_saved_label.text() == "40 / 40"
-        assert window.state_label.text() == "Stopped"
+        assert window.state_text == "Saved"
+        assert window.bar_file_label.text() == f"{stack_name}   40 / 40 frames saved"
+        assert window.problems.isHidden()
         assert window.camera_combo.isEnabled()
         assert image_view.circles[0].translatable
 
@@ -172,8 +203,7 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
             assert path.exists(), path
         assert (save_folder / f"{stack_name}.pid").stat().st_size > 0
 
-        window.image_mode_button.click()
-        assert window.mode_stack.currentWidget() is image_view
+        window.mode_tabs.setCurrentWidget(image_view)
 
         # The x axis of the trace plot is always as wide as "Samples shown".
         x_low, x_high = window.trace_view.plot.viewRange()[0]
@@ -195,8 +225,15 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert trace_view.curves[1].isVisible()
         trace_view.roi_list.eye_buttons[0].setChecked(True)
         assert trace_view.curves[0].isVisible()
+
+        # Lost frames and errors go to the problem strip and stay until acknowledged.
+        window.problems.add("test problem")
+        process_events_for(app, 0.2)
+        assert window.problems.isVisible()
+        window.problems.clear()
+        assert window.problems.isHidden()
     finally:
-        window.close()
+        close_window(window)
         process_events_for(app, 0.1)
 
     assert not engine.is_alive()
@@ -205,29 +242,25 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
 def test_protocol_view_edits_checks_and_saves(tmp_path):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-    from PyQt6 import QtWidgets
-
     from fiberquest.engine import protocol as protocols
     from fiberquest.gui.protocol_view import ProtocolView
-    from fiberquest.gui.theme import apply_theme
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    apply_theme(app)
+    start_app()
 
     view = ProtocolView(str(tmp_path), max_power_mw=75)
     view.set_fibers({1: "V1 left", 2: "V1 right"})
     # The view opens on "No stimulation": only a length, nothing to save.
     assert view.no_stimulation and view.length_widget.isVisibleTo(view)
-    assert not view.save_button.isEnabled() and view.state_label.text() == "Ready to run"
+    assert not view.save_button.isEnabled() and view.state_text == "Ready to run"
     view.new_protocol()
     assert not view.no_stimulation and view.trial_widget.isVisibleTo(view)
-    assert "no conditions" in view.errors_label.text()
+    assert "no conditions" in view.errors_label.text() and view.state_text == "Cannot run yet"
 
     view.set_conditions(protocols.fill_combinations([(1, "V1 left"), (2, "V1 right")], [1, 5]))
     view.set_modified(True)
     view.blocks_spin.setValue(5)
     assert view.table.rowCount() == 4
-    assert view.state_label.text() == "Ready to run"
+    assert view.state_text == "Ready to run"
     assert view.trials_value.text().startswith("20")
     assert view.modified
 
@@ -267,10 +300,8 @@ def test_gui_runs_a_protocol_after_a_fiber_scan(tmp_path):
     from fiberquest.engine.engine_process import EngineProcess
     from fiberquest.engine.traces import Roi
     from fiberquest.gui.main_window import MainWindow
-    from fiberquest.gui.theme import apply_theme
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    apply_theme(app)
+    app = start_app()
 
     config = Config(
         save_folder=str(tmp_path / "data"),
@@ -372,5 +403,5 @@ def test_gui_runs_a_protocol_after_a_fiber_scan(tmp_path):
         assert len((folder / f"{stack_name}_trials.csv").read_text().splitlines()) == 4 + 8
         assert not engine.board.status()["laser_on"]
     finally:
-        window.close()
+        close_window(window)
         engine.close()

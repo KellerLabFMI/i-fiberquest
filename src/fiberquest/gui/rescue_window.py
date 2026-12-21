@@ -11,8 +11,10 @@ import sys
 
 from PyQt6 import QtCore, QtWidgets
 
+from labstyle import SIZE, ProblemStrip, StatusDot, apply_style, icon, set_kind
+
 from fiberquest.engine.engine_process import KEY_VARIABLE, EngineLink, RemoteBoard, RemoteLaser, RemoteRecorder
-from fiberquest.gui import theme
+from fiberquest.gui.parts import add_readout, numbers_label, readout_grid
 
 POLL_INTERVAL_MS = 500
 
@@ -35,10 +37,12 @@ class RescueWindow(QtWidgets.QWidget):
         # Stay above other windows, so it is not overlooked.
         self.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
 
-        self.state_label = QtWidgets.QLabel("RECORDING CONTINUES")
-        self.state_label.setObjectName("stateLabel")
-        self.state_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        theme.set_style_flag(self.state_label, "recording", True)
+        # What is going on, in words: a dot with the state, as in the main window.
+        self.state_dot = StatusDot("active", "Recording continues")
+        # Errors and lost frames stay here until acknowledged.
+        self.problems = ProblemStrip()
+        self.reported_error = None
+        self.loss_reported = False
 
         self.explanation_label = QtWidgets.QLabel(
             "The main window closed unexpectedly. The recording is still running "
@@ -46,39 +50,44 @@ class RescueWindow(QtWidgets.QWidget):
         )
         self.explanation_label.setWordWrap(True)
 
-        self.stack_label = QtWidgets.QLabel()
-        self.frames_label = QtWidgets.QLabel()
-        self.time_left_label = QtWidgets.QLabel()
-        self.dropped_label = QtWidgets.QLabel()
+        self.stack_label = numbers_label()
+        self.frames_label = numbers_label()
+        self.time_left_label = numbers_label()
+        self.lost_dot = StatusDot("ok", "0")
+        self.shown_lost = 0
         self.laser_label = QtWidgets.QLabel()
+        # A thin bar; the numbers are in "Frames saved" above it.
         self.progress_bar = QtWidgets.QProgressBar()
-        self.error_label = QtWidgets.QLabel()
-        self.error_label.setWordWrap(True)
-        theme.set_style_flag(self.error_label, "error", True)
+        self.progress_bar.setTextVisible(False)
 
-        form = QtWidgets.QFormLayout()
-        form.addRow("Stack", self.stack_label)
-        form.addRow("Frames saved", self.frames_label)
-        form.addRow("Time left", self.time_left_label)
-        form.addRow("Dropped frames", self.dropped_label)
-        form.addRow("Laser", self.laser_label)
+        readouts = readout_grid()
+        add_readout(readouts, "Stack", self.stack_label)
+        add_readout(readouts, "Frames saved", self.frames_label)
+        add_readout(readouts, "Time left", self.time_left_label)
+        add_readout(readouts, "Frames lost", self.lost_dot)
+        add_readout(readouts, "Laser", self.laser_label)
 
+        # Stopping a recording ends the data: a danger button.
         self.stop_button = QtWidgets.QPushButton("Stop recording now")
-        self.stop_button.setObjectName("stopButton")
+        set_kind(self.stop_button, "danger")
+        self.stop_button.setIcon(icon("stop", "on_error"))
         self.stop_button.clicked.connect(self.stop_recording)
-        self.close_button = QtWidgets.QPushButton("Close")
+        self.close_button = QtWidgets.QPushButton("Close window")
         self.close_button.clicked.connect(self.close)
         self.close_button.hide()
 
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(self.state_label)
+        layout.setContentsMargins(SIZE["padding"], SIZE["padding"], SIZE["padding"], SIZE["padding"])
+        layout.setSpacing(SIZE["padding"])
+        layout.addWidget(self.state_dot)
+        layout.addWidget(self.problems)
         layout.addWidget(self.explanation_label)
-        layout.addLayout(form)
+        layout.addLayout(readouts)
         layout.addWidget(self.progress_bar)
-        layout.addWidget(self.error_label)
+        layout.addStretch()
         layout.addWidget(self.stop_button)
         layout.addWidget(self.close_button)
-        self.resize(420, 330)
+        self.resize(440, 340)
 
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.update_status)
@@ -92,12 +101,12 @@ class RescueWindow(QtWidgets.QWidget):
             laser = self.laser.status()
         except Exception as error:
             return f"unknown ({error})"
-        text = f"gate {'OPEN' if gate_open else 'closed'}"
+        text = f"Gate {'open' if gate_open else 'closed'}"
         if laser["laser"] != "none":
             if not laser["connected"]:
                 emission = "unknown (no USB link)"
             else:
-                emission = "ON" if laser["emission_on"] else "off"
+                emission = "on" if laser["emission_on"] else "off"
             text += f", emission {emission}"
         return text
 
@@ -107,16 +116,23 @@ class RescueWindow(QtWidgets.QWidget):
         except RuntimeError as error:
             # The acquisition process itself is gone. Nothing more to show.
             self.timer.stop()
-            self.show_finished("Acquisition stopped", str(error))
+            self.show_finished("error", "Acquisition stopped", str(error))
             return
 
         self.laser_label.setText(self.laser_state_text())
         saved = status["frames_saved"]
         planned = status["frames_planned"]
         self.stack_label.setText(str(status["stack_name"] or "-"))
-        self.dropped_label.setText(str(status["frames_dropped"]))
-        theme.set_style_flag(self.dropped_label, "warning", status["frames_dropped"] > 0)
-        self.error_label.setText(f"Error: {status['error']}" if status["error"] else "")
+        lost = status["frames_dropped"]
+        if lost != self.shown_lost:
+            self.shown_lost = lost
+            self.lost_dot.set_status("error" if lost else "ok", str(lost))
+        if lost > 0 and not self.loss_reported:
+            self.loss_reported = True
+            self.problems.add("Frames are being lost. The count is under Frames lost.")
+        if status["error"] and status["error"] != self.reported_error:
+            self.problems.add(f"Acquisition error: {status['error']}")
+        self.reported_error = status["error"]
 
         if planned:
             self.frames_label.setText(f"{saved} / {planned}")
@@ -134,16 +150,19 @@ class RescueWindow(QtWidgets.QWidget):
         if not status["recording"] and not self.finished:
             self.recorder.stop()  # tidy up: stops the camera, the files are already closed
             self.timer.stop()
+            if lost > 0:
+                state = ("error", f"Saved with {lost} frames lost")
+            else:
+                state = ("ok", "Saved")
             self.show_finished(
-                "Recording finished",
+                *state,
                 f"{saved} frames were saved as {status['stack_name']}. "
                 "You can close this window and start FiberQuest again.",
             )
 
-    def show_finished(self, state_text, explanation):
+    def show_finished(self, status, state_text, explanation):
         self.finished = True
-        self.state_label.setText(state_text)
-        theme.set_style_flag(self.state_label, "recording", False)
+        self.state_dot.set_status(status, state_text)
         self.explanation_label.setText(explanation)
         self.time_left_label.setText("-")
         self.stop_button.hide()
@@ -176,7 +195,7 @@ def main():
     port = int(sys.argv[1])
     key = bytes.fromhex(os.environ[KEY_VARIABLE])
     app = QtWidgets.QApplication(sys.argv)
-    theme.apply_theme(app)
+    apply_style(app)
     window = RescueWindow(EngineLink(port, key))
     window.show()
     app.beep()

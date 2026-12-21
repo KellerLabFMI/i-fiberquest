@@ -376,7 +376,7 @@ conditions:
 - ROI number and name (decided 15 Dec 2026): each ROI has a fixed number within its set and a name that can be changed. A new ROI takes the smallest free number. Names stay unique. In image mode a double click on a row of the ROI list, or on the circle, opens the name for typing in the row; the Rename button does the same. The ROI list in trace mode shows number and name but cannot rename.
 - Trigger-aligned traces (decided 15 Dec 2026): for quick online viewing only, nothing is saved. At each stimulation a window of the raw ROI means is cut (frames before and after the trigger, set in Settings > Online analysis, with the number of trials kept). Raw windows are kept in memory, grouped by stimulation power (`engine/aligned.py`); dF/F is computed when drawn. F is the raw mean minus the camera bias offset (camera setting "Bias offset", default 100 counts from the Prime 95B manual, to be checked with a dark frame on the rig); the background ROI is not subtracted. F0 is the mean of F before the trigger, per trial. One plot per power, side by side, all ROIs overlaid in their colors (one mouse, at most 4 ROIs for now). Not split by stimulated fiber for now (open). Until the NI board and protocols exist, the only source of stimulation events is the simulated camera (setting "Simulated stimulation"); real events will arrive through the same `Recorder.new_stim_events()`.
 - No menu bar (changed 17 December 2026, see 8.9). The camera and the board are chosen in the Hardware group of the left panel; everything else is in the one Settings window.
-- All colors and style values are in `gui/theme.py`; changing `ACTIVE_THEME` there changes the whole GUI.
+- All colors and style values come from the lab style folder `labstyle` (changed 21 December 2026, see 8.14). `gui/theme.py` no longer exists.
 - The live traces show raw counts only. dF/F was removed from the live view (decided 15 Dec 2026). It is planned for the trigger-aligned traces; its baseline is open point 10.
 
 ### 8.7 Scan mode and hardware settings (Decided, 15 December 2026; simulated board only, not tested on the rig)
@@ -424,9 +424,11 @@ conditions:
 - The laser is read once a second by its own thread; a lost link turns the dot red, closes the gate, and a new connection (with emission off) is tried every 5 s.
 - Stop and the end of Live or an experiment close the gate and keep the emission on (so the next trial does not wait for the laser start-up delay). Closing the app, the window disappearing, a laser error and new laser settings also switch the emission off. If the acquisition process dies, the window closes the gate and switches the emission off itself (`emergency_laser_off`). The rescue window shows the gate and the emission.
 
-### 8.11 What the colors mean (Decided, 18 December 2026)
+### 8.11 What the colors mean (Decided, 18 December 2026; replaced on 21 December 2026 by 8.14)
 
-Each color means one thing everywhere. All of them are set in `gui/theme.py`.
+The list below is kept as history. The lab standard of 8.14 is what the app follows now.
+
+Each color means one thing everywhere. All of them were set in `gui/theme.py`.
 
 - Blue: the laser. The gate button when open, emission on, the ring where the mirrors point.
 - Red: stop or danger. A button that reads "Stop" while Live, an experiment or a fiber scan runs, error messages, hardware that is not connected. Red never means "on".
@@ -434,6 +436,29 @@ Each color means one thing everywhere. All of them are set in `gui/theme.py`.
 - Amber: warnings that do not stop the work: dropped frames, saturation, a fiber set changed and not saved, fibers not found by a scan.
 - Grey: idle buttons, the chosen mode tab, switched-on panels, selected rows, disabled controls, unknown state. The RECORDING indicator is a light box with dark text (not red, because red means stop).
 - ROI and trace colors are data colors and stand outside this rule.
+
+### 8.14 Lab GUI style (Decided and built 21 December 2026; simulated devices only)
+
+FiberQuest follows the Keller lab GUI guidelines v1.0.0 (https://github.com/KellerLabFMI/i-gui-guidelines). Where this section and an older one (8.6, 8.9, 8.10, 8.11, 8.12, 8.13, 7.5) disagree about looks, this section holds. What the controls do has not changed.
+
+- The folder `labstyle` at the top of the project is an unchanged copy of the lab style. It is never edited here; a new version replaces the whole folder. `gui/app.py` calls `apply_style(app)` and `apply_plot_style()` once at the start. No file of `src/fiberquest` holds a color code, a `setStyleSheet` or a `QFont(` (checked by `tests/test_gui_style.py`). The engine does not use `labstyle`.
+- Only the icons that ship with `labstyle` are used (decided 21 December 2026: no icon files are added). A button with no fitting icon has text only. The old Lucide icons in `gui/icons` are removed.
+- Small helpers shared by the views (label above a field, row of readouts, ROI color square, pens for the plots) are in `gui/parts.py`.
+- What the colors mean (lab standard, replaces 8.11): the accent (sky blue) is the main action, the selection and a running activity. Green is OK. Yellow is a warning. Red is only an error, data at risk, or a button that destroys something. Grey is idle or unknown. Blue no longer means "laser". ROI and trace colors are data colors: the default colors are the five plot colors of the style, and the color button of each ROI stays.
+- Top bar, always visible: a dot and words for what the program does ("Idle", "Live, not saving", "Recording", "Saved", "Saved with N frames lost"), and while recording and after it the stack name and the count of saved frames.
+- Problem strip under the top bar: an error that appears by itself (lost frames, an acquisition error, a board or laser that cannot be opened, a failed fiber scan, a protocol that stops, the acquisition process dying) is written there and stays until "Acknowledge" is pressed. An error that directly answers a click (for example a start that is refused) stays a dialog.
+- The views Image, Scan, Experiment setup and Traces are tabs. The Scan pages Fibers and Manual are tabs too.
+- The left panel has four groups: Acquisition, Laser, Hardware, Status. It scrolls if the window is too low for it.
+- Buttons: Experiment is the one main (accent) button of the main window, while it can be pressed. A running Live or experiment turns its button into "Stop" with a stop icon, not red. Red buttons are only "Delete set" and "Delete" (protocol), and "Stop recording now" in the rescue window. Removing a ROI or a condition from a list that is not saved yet is a normal button, "Remove".
+- Toggle buttons stay (decided 21 December 2026): laser emission, laser gate, the On switch of an online analysis panel, Hide/Show of a trace, the power presets. The lab style does not draw a pressed button differently, so the state is always told next to the button by a dot with words ("Emission on", "Gate open"), and the button text names what a click will do ("Start emission" / "Stop emission", "Open gate" / "Close gate", "Switch on" / "Switch off", "Hide" / "Show"). The preset equal to the laser setting has a check mark; a preset above the max has a warning icon.
+- Hardware group: each device has a dot with words ("Connected", "Not connected", "No USB link"); the reason is in the tooltip and under the rows.
+- Frames lost (the lab word; "dropped" before): a dot with the count in the Status group, green at 0 during a recording, red above 0.
+- A label is above its field, except in the Hardware group and the Manual mirror page, where it is at the left to save height. Numbers use the numbers font, with their unit.
+- The power slider and the contrast sliders are a plain slider with a number box, not the `SliderWithBox` of the style, because the program itself has to set their value and range, which that widget cannot.
+- Settings window: the sections are a list at the left (there are more than five), the page of the chosen section at the right, two fields per row. Buttons: Cancel, Apply, and "Apply and close" (main action, at the right).
+- Closing the main window during a recording asks first ("A recording is running. Stop it and close?").
+- Rescue window: a dot with "Recording continues", then "Saved" or "Saved with N frames lost"; its own problem strip; a thin progress bar. It still beeps once when it opens: the lab style asks for no sounds, but this window appears when the main window has died and must be noticed (kept on purpose, to be confirmed).
+- Not done: lost frames are counted and shown, but which frames were lost is not written into the data files.
 
 ### 8.13 Acquisition group and Experiment setup (Decided and built 18 December 2026)
 

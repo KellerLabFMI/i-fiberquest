@@ -1,35 +1,60 @@
-"""Camera settings form.
+"""Settings form.
 
-The form is built only from the list that camera.list_settings() returns,
-so a new camera needs no change here.
+The form is built only from a list of Setting (for example the one that
+camera.list_settings() returns), so a new camera needs no change here.
 """
 
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
+
+from labstyle import SIZE
+
+from fiberquest.gui.parts import field
+
+# Settings next to each other in one line of the form.
+COLUMNS = 2
 
 
 class SettingsForm(QtWidgets.QWidget):
-    """One row per camera setting. The widget type follows the setting type."""
+    """One field per setting, with its label above it. The widget type follows the setting type."""
 
     def __init__(self):
         super().__init__()
-        self.form_layout = QtWidgets.QFormLayout(self)
-        self.form_layout.setContentsMargins(0, 0, 0, 0)
-        # name -> (setting, widget), in the order the camera reports them
+        self.grid = QtWidgets.QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(SIZE["padding"])
+        self.grid.setVerticalSpacing(SIZE["gap"])
+        for column in range(COLUMNS):
+            self.grid.setColumnStretch(column, 1)
+        # name -> (setting, widget), in the order they were reported
         self.rows = {}
 
     def rebuild(self, settings):
-        """Throw away the old rows and make new ones from a list of Setting."""
-        while self.form_layout.rowCount() > 0:
-            self.form_layout.removeRow(0)
+        """Throw away the old fields and make new ones from a list of Setting."""
+        while self.grid.count() > 0:
+            self.grid.takeAt(0).widget().deleteLater()
         self.rows = {}
 
+        position = 0
         for setting in settings:
             if setting.hidden:
                 continue  # fixed or computed; only written to the .pii
             widget = self.make_widget(setting)
             widget.setEnabled(not setting.read_only)
-            self.form_layout.addRow(setting.label, widget)
+            # Each field is one cell: the label above, the widget under it.
+            # A check box carries its own label.
+            cell = QtWidgets.QWidget()
+            if isinstance(widget, QtWidgets.QCheckBox):
+                cell_layout = QtWidgets.QVBoxLayout(cell)
+                cell_layout.setContentsMargins(0, 0, 0, 0)
+                cell_layout.addWidget(widget)
+                widget.setMinimumHeight(SIZE["control_height"])  # level with the inputs
+            else:
+                cell.setLayout(field(setting.label, widget))
+            self.grid.addWidget(
+                cell, position // COLUMNS, position % COLUMNS, QtCore.Qt.AlignmentFlag.AlignBottom
+            )
             self.rows[setting.name] = (setting, widget)
+            position += 1
 
     def make_widget(self, setting):
         unit_suffix = f" {setting.unit}" if setting.unit else ""
@@ -61,7 +86,7 @@ class SettingsForm(QtWidgets.QWidget):
                 widget.setCurrentIndex(setting.choices.index(setting.value))
 
         elif setting.type == "bool":
-            widget = QtWidgets.QCheckBox()
+            widget = QtWidgets.QCheckBox(setting.label)
             widget.setChecked(bool(setting.value))
 
         elif setting.type == "string":

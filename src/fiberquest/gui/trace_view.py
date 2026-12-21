@@ -8,8 +8,10 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtWidgets
 
-from fiberquest.gui import theme
+from labstyle import SIZE, Panel
+
 from fiberquest.gui.bottom_widgets import BOTTOM_WIDGET_TYPES
+from fiberquest.gui.parts import default_roi_color, field, note_label, side_column
 from fiberquest.gui.roi_list import RoiList
 
 # How many samples are kept. The number shown is chosen in the right panel.
@@ -76,23 +78,19 @@ class TraceView(QtWidgets.QWidget):
         self.bottom_combo.currentIndexChanged.connect(self.bottom_stack.setCurrentIndex)
 
         bottom_header = QtWidgets.QHBoxLayout()
-        bottom_header.addWidget(QtWidgets.QLabel("Online analysis"))
         bottom_header.addWidget(self.bottom_combo)
         bottom_header.addStretch()
-        bottom_panel = QtWidgets.QWidget()
-        bottom_layout = QtWidgets.QVBoxLayout(bottom_panel)
-        bottom_layout.setContentsMargins(0, 0, 0, 0)
-        bottom_layout.addLayout(bottom_header)
-        bottom_layout.addWidget(self.bottom_stack)
+        bottom_panel = Panel("Online analysis")
+        bottom_panel.body.addLayout(bottom_header)
+        bottom_panel.body.addWidget(self.bottom_stack, stretch=1)
 
         splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
         # Without ROIs there is nothing to plot. Show a notice in place of the plot.
-        notice_label = QtWidgets.QLabel(
+        notice_label = note_label(
             "No ROIs yet.\nTraces appear here once there is at least one ROI on the image."
         )
-        notice_label.setObjectName("noticeLabel")
         notice_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        notice_button = QtWidgets.QPushButton("Add ROIs in Image mode")
+        notice_button = QtWidgets.QPushButton("Go to the Image tab")
         notice_button.clicked.connect(self.image_mode_requested.emit)
         notice = QtWidgets.QWidget()
         notice_layout = QtWidgets.QVBoxLayout(notice)
@@ -113,6 +111,7 @@ class TraceView(QtWidgets.QWidget):
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SIZE["gap"])
         layout.addWidget(splitter)
         layout.addWidget(self.build_right_panel())
         self.redraw()
@@ -124,6 +123,7 @@ class TraceView(QtWidgets.QWidget):
         self.samples_spin.setRange(10, BUFFER_LENGTH)
         self.samples_spin.setSingleStep(100)
         self.samples_spin.setValue(DEFAULT_SAMPLES_SHOWN)
+        self.samples_spin.setSuffix(" frames")
 
         self.y_auto_check = QtWidgets.QCheckBox("Auto")
         self.y_auto_check.setChecked(True)
@@ -132,6 +132,7 @@ class TraceView(QtWidgets.QWidget):
         for spin in (self.y_min_spin, self.y_max_spin):
             spin.setRange(-1e6, 1e6)
             spin.setDecimals(2)
+            spin.setSuffix(" counts")
             spin.setEnabled(False)
         self.y_min_spin.setValue(0)
         self.y_max_spin.setValue(3000)
@@ -142,26 +143,23 @@ class TraceView(QtWidgets.QWidget):
         self.y_min_spin.valueChanged.connect(self.redraw)
         self.y_max_spin.valueChanged.connect(self.redraw)
 
-        display_box = QtWidgets.QGroupBox("Trace display")
-        display_form = QtWidgets.QFormLayout(display_box)
-        display_form.addRow("Layout", self.layout_combo)
-        display_form.addRow("Samples shown", self.samples_spin)
+        display_box = Panel("Trace display")
+        display_box.body.addLayout(field("Layout", self.layout_combo))
+        display_box.body.addLayout(field("Samples shown", self.samples_spin))
 
-        y_box = QtWidgets.QGroupBox("Y limits")
-        y_form = QtWidgets.QFormLayout(y_box)
-        y_form.addRow(self.y_auto_check)
-        y_form.addRow("Minimum", self.y_min_spin)
-        y_form.addRow("Maximum", self.y_max_spin)
+        y_box = Panel("Y limits")
+        y_box.body.addWidget(self.y_auto_check)
+        y_box.body.addLayout(field("Minimum", self.y_min_spin))
+        y_box.body.addLayout(field("Maximum", self.y_max_spin))
 
         # ROIs: for display only. Color and show/hide; ROIs are made in image mode.
         self.roi_list = RoiList(with_visibility=True)
         self.roi_list.color_picked.connect(self.roi_color_picked.emit)
         self.roi_list.visibility_toggled.connect(self.on_visibility_toggled)
-        roi_box = QtWidgets.QGroupBox("ROIs")
-        roi_layout = QtWidgets.QVBoxLayout(roi_box)
-        roi_layout.addWidget(self.roi_list)
+        roi_box = Panel("ROIs")
+        roi_box.body.addWidget(self.roi_list)
 
-        panel, layout = theme.make_side_panel()
+        panel, layout = side_column()
         layout.addWidget(display_box)
         layout.addWidget(y_box)
         layout.addWidget(roi_box, stretch=1)
@@ -175,7 +173,7 @@ class TraceView(QtWidgets.QWidget):
             self.plot.removeItem(curve)
         self.curves = []
         self.roi_names = [roi.name for roi in rois]
-        self.roi_colors = [roi.color or theme.trace_color(index) for index, roi in enumerate(rois)]
+        self.roi_colors = [roi.color or default_roi_color(index) for index, roi in enumerate(rois)]
         self.roi_is_background = [roi.is_background for roi in rois]
         self.hidden_names = self.hidden_names & set(self.roi_names)  # forget deleted ROIs
 

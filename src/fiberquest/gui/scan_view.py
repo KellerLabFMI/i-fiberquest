@@ -1,9 +1,9 @@
 """Scan mode: find the fibers with the laser, and move the galvo mirrors by hand.
 
 Left: the live camera image and, after a fiber scan, the map of the scan.
-Right panel, page "Fibers": the fiber scan ("Find fibers"), its result and a
+Right panel, tab "Fibers": the fiber scan ("Find fibers"), its result and a
 "Go to" button per fiber.
-Right panel, page "Manual": where the mirrors are now, "Move to" and Park.
+Right panel, tab "Manual": where the mirrors are now, "Move to" and Park.
 The laser gate switch is in the left panel of the main window.
 
 This view only sends commands to the board in the engine and shows what the
@@ -15,12 +15,25 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from fiberquest.gui import theme
+from labstyle import COLOR, SIZE, Panel, StatusDot, icon
+
+from fiberquest.gui.parts import (
+    color_square_label,
+    dashed_pen,
+    default_roi_color,
+    note_label,
+    numbers_label,
+    secondary_label,
+    side_column,
+    solid_pen,
+)
 
 
 class ScanView(QtWidgets.QWidget):
     # A fiber scan ended and found at least one fiber.
     scan_finished = QtCore.pyqtSignal()
+    # A problem that appeared by itself (the scan failed): text for the problem strip.
+    problem = QtCore.pyqtSignal(str)
 
     def __init__(self, board, fiber_scan):
         """board, fiber_scan: the engine's board and fiber scan (EngineProcess)."""
@@ -29,7 +42,10 @@ class ScanView(QtWidgets.QWidget):
         self.fiber_scan = fiber_scan
         self.last_status = None
         self.scan_running = False
+        self.find_button_shows_stop = False
+        self.shown_scan_state = None
         self.shown_result_key = None
+        self.reported_scan_error = ""
         # The last scan that found at least one fiber. Written to the .pii of recordings.
         self.calibration_result = None
 
@@ -43,7 +59,7 @@ class ScanView(QtWidgets.QWidget):
         self.image_plot.addItem(self.image_item)
         # Crosshair at the middle of the image. The camera region is always cut
         # from the middle of the sensor, so this is also the middle of the sensor.
-        cross_pen = pg.mkPen(theme.ACTIVE_THEME.plot_axis, width=1, style=QtCore.Qt.PenStyle.DashLine)
+        cross_pen = dashed_pen()
         self.cross_vertical = pg.InfiniteLine(angle=90, pen=cross_pen, movable=False)
         self.cross_horizontal = pg.InfiniteLine(angle=0, pen=cross_pen, movable=False)
         self.image_plot.addItem(self.cross_vertical)
@@ -58,12 +74,12 @@ class ScanView(QtWidgets.QWidget):
         self.map_plot.setTitle("Fiber scan")
         self.map_item = pg.ImageItem(axisOrder="row-major")
         self.map_plot.addItem(self.map_item)
-        self.map_markers = pg.ScatterPlotItem(symbol="+", size=14, pen=pg.mkPen("w", width=2))
+        self.map_markers = pg.ScatterPlotItem(symbol="+", size=14, pen=solid_pen("text", width=2))
         self.map_plot.addItem(self.map_markers)
         self.map_labels = []
         # Where the mirrors point now: a ring on the map.
         self.position_marker = pg.ScatterPlotItem(
-            symbol="o", size=12, brush=None, pen=pg.mkPen(theme.ACTIVE_THEME.laser, width=2)
+            symbol="o", size=12, brush=None, pen=solid_pen("text", width=2)
         )
         self.map_plot.addItem(self.position_marker)
         # Always there, empty until the first scan: image left, map right, same width.
@@ -73,6 +89,7 @@ class ScanView(QtWidgets.QWidget):
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SIZE["gap"])
         layout.addWidget(self.graphics)
         layout.addWidget(self.build_right_panel())
 
@@ -96,93 +113,101 @@ class ScanView(QtWidgets.QWidget):
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self.build_fibers_page(), "Fibers")
         self.tabs.addTab(self.build_manual_page(), "Manual")
-        panel, layout = theme.make_side_panel()
+        column, layout = side_column()
         layout.addWidget(self.tabs, stretch=1)
-        return panel
+        return column
+
+    def make_page(self, panel):
+        """A tab page that holds one panel at its top."""
+        page = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(page)
+        layout.setContentsMargins(0, SIZE["gap"], 0, 0)
+        layout.addWidget(panel)
+        layout.addStretch()
+        return page
 
     def build_manual_page(self):
         """Move the mirrors by hand: where they are now, where to move them, Park."""
-        # Where the mirrors are now. Not editable.
-        self.x_now = QtWidgets.QLineEdit()
-        self.y_now = QtWidgets.QLineEdit()
-        for field in (self.x_now, self.y_now):
-            field.setReadOnly(True)
-            field.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
-            field.setObjectName("readOnlyField")
+        # Where the mirrors are now.
+        self.x_now = numbers_label()
+        self.y_now = numbers_label()
         # Where to move them.
         self.x_spin = self.volt_spin()
         self.y_spin = self.volt_spin()
-        self.go_button = QtWidgets.QPushButton("Move to")
-        theme.set_button_icon(self.go_button, "move")
+        self.go_button = QtWidgets.QPushButton("Move to target")
         self.go_button.setToolTip("Move the mirrors to the X and Y voltages above")
         self.park_button = QtWidgets.QPushButton("Park")
-        theme.set_button_icon(self.park_button, "circle-parking")
-        self.park_button.setMinimumHeight(36)
         self.park_button.setToolTip("Send the mirrors to the park position")
         self.go_button.clicked.connect(self.go_to)
         self.park_button.clicked.connect(self.park)
-        self.manual_message = QtWidgets.QLabel()
-        self.manual_message.setWordWrap(True)
-        theme.set_style_flag(self.manual_message, "error", True)
+        # An error of the board: a red dot with a word, and the reason under it.
+        self.manual_dot = StatusDot("error", "Board error")
+        self.manual_dot.setVisible(False)
+        self.manual_message = note_label()
+        self.manual_message.setVisible(False)
 
         grid = QtWidgets.QGridLayout()
-        grid.addWidget(QtWidgets.QLabel("X"), 0, 1, QtCore.Qt.AlignmentFlag.AlignHCenter)
-        grid.addWidget(QtWidgets.QLabel("Y"), 0, 2, QtCore.Qt.AlignmentFlag.AlignHCenter)
-        grid.addWidget(QtWidgets.QLabel("Now"), 1, 0)
+        grid.setHorizontalSpacing(SIZE["gap"])
+        grid.setVerticalSpacing(SIZE["gap"])
+        grid.addWidget(secondary_label("X"), 0, 1)
+        grid.addWidget(secondary_label("Y"), 0, 2)
+        grid.addWidget(secondary_label("Now"), 1, 0)
         grid.addWidget(self.x_now, 1, 1)
         grid.addWidget(self.y_now, 1, 2)
-        grid.addWidget(QtWidgets.QLabel("Target"), 2, 0)
+        grid.addWidget(secondary_label("Target"), 2, 0)
         grid.addWidget(self.x_spin, 2, 1)
         grid.addWidget(self.y_spin, 2, 2)
         grid.addWidget(self.go_button, 3, 1, 1, 2)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
 
-        page = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.addLayout(grid)
-        layout.addWidget(self.manual_message)
-        layout.addSpacing(12)
-        layout.addWidget(self.park_button)
-        layout.addStretch()
-        return page
+        panel = Panel("Mirror position")
+        panel.body.addLayout(grid)
+        panel.body.addWidget(self.manual_dot)
+        panel.body.addWidget(self.manual_message)
+        panel.body.addWidget(self.park_button)
+        return self.make_page(panel)
 
     def build_fibers_page(self):
         """The fiber scan: one button, its progress, and the fibers it found."""
         self.find_button = QtWidgets.QPushButton("Find fibers")
-        self.find_button.setMinimumHeight(40)
-        theme.set_button_icon(self.find_button, "crosshair")
+        self.find_button.setIcon(icon("crosshair"))
         self.find_button.setToolTip(
             "Step the laser over a square and find where each fiber ROI lights up.\n"
             "Needs Live, one ROI per fiber and the laser at low power.\n"
             "The scan range is in Settings > Fiber scan."
         )
         self.find_button.clicked.connect(self.toggle_fiber_scan)
+        # A thin bar, with the numbers in a label next to it.
         self.scan_progress = QtWidgets.QProgressBar()
-        self.scan_progress.setTextVisible(True)
-        self.scan_message = QtWidgets.QLabel(
+        self.scan_progress.setTextVisible(False)
+        self.scan_progress_label = numbers_label()
+        progress_row = QtWidgets.QHBoxLayout()
+        progress_row.addWidget(self.scan_progress, stretch=1)
+        progress_row.addWidget(self.scan_progress_label)
+        # How the scan went: a dot with a word, and the details under it.
+        self.scan_dot = StatusDot("idle", "No scan yet")
+        self.scan_message = note_label(
             "Start Live, draw one ROI per fiber, set the laser to low power, then press "
             "Find fibers."
         )
-        self.scan_message.setWordWrap(True)
         self.fibers_park_button = QtWidgets.QPushButton("Park")
-        theme.set_button_icon(self.fibers_park_button, "circle-parking")
-        self.fibers_park_button.setMinimumHeight(36)
         self.fibers_park_button.setToolTip("Send the mirrors to the park position")
         self.fibers_park_button.clicked.connect(self.park)
         self.fiber_rows = QtWidgets.QWidget()
         self.fiber_rows_layout = QtWidgets.QGridLayout(self.fiber_rows)
         self.fiber_rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.fiber_rows_layout.setHorizontalSpacing(SIZE["gap"])
+        self.fiber_rows_layout.setColumnStretch(1, 1)
 
-        page = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.addWidget(self.find_button)
-        layout.addWidget(self.scan_progress)
-        layout.addWidget(self.scan_message)
-        layout.addWidget(self.fiber_rows)
-        layout.addWidget(self.fibers_park_button)
-        layout.addStretch()
-        return page
+        panel = Panel("Fiber scan")
+        panel.body.addWidget(self.find_button)
+        panel.body.addLayout(progress_row)
+        panel.body.addWidget(self.scan_dot)
+        panel.body.addWidget(self.scan_message)
+        panel.body.addWidget(self.fiber_rows)
+        panel.body.addWidget(self.fibers_park_button)
+        return self.make_page(panel)
 
     # ----- commands -----
 
@@ -223,28 +248,33 @@ class ScanView(QtWidgets.QWidget):
     def show_fiber_scan(self, status):
         running = status["running"]
         self.scan_running = running
-        self.find_button.setText(" Stop the scan" if running else " Find fibers")
-        theme.set_style_flag(self.find_button, "running", running)
+        if running != self.find_button_shows_stop:
+            self.find_button_shows_stop = running
+            self.find_button.setText("Stop the scan" if running else "Find fibers")
+            self.find_button.setIcon(icon("stop" if running else "crosshair"))
         self.scan_progress.setMaximum(max(status["total"], 1))
         self.scan_progress.setValue(status["done"])
-        self.scan_progress.setFormat(f"{status['phase']}  %v / %m" if status["phase"] else "")
+        self.scan_progress_label.setText(
+            f"{status['phase']}  {status['done']} / {status['total']}" if status["phase"] else ""
+        )
         for widget in (self.go_button, self.park_button, self.fibers_park_button):
             widget.setEnabled(widget.isEnabled() and not running)
 
         result = status["result"]
         if status["error"]:
-            self.scan_message.setText(f"Scan failed: {status['error']}")
-            theme.set_style_flag(self.scan_message, "warning", False)
-            theme.set_style_flag(self.scan_message, "error", True)
+            self.show_scan_state("error", "Scan failed", str(status["error"]))
+            if status["error"] != self.reported_scan_error:
+                self.problem.emit(f"Fiber scan failed: {status['error']}")
         elif result is not None and not running:
-            self.scan_message.setText(result["message"].capitalize() + ".")
             all_found = all(fiber["found"] for fiber in result["fibers"])
-            theme.set_style_flag(self.scan_message, "error", False)
-            theme.set_style_flag(self.scan_message, "warning", not all_found)
+            self.show_scan_state(
+                "ok" if all_found else "warning",
+                "All fibers found" if all_found else "Not all fibers found",
+                result["message"].capitalize() + ".",
+            )
         elif running:
-            self.scan_message.setText("Scanning. The laser gate is open.")
-            theme.set_style_flag(self.scan_message, "warning", False)
-            theme.set_style_flag(self.scan_message, "error", False)
+            self.show_scan_state("active", "Scanning", "The laser gate is open.")
+        self.reported_scan_error = status["error"]
         if result is None:
             return
 
@@ -262,8 +292,16 @@ class ScanView(QtWidgets.QWidget):
                 if is_new:
                     self.scan_finished.emit()
 
+    def show_scan_state(self, status, word, details):
+        """The dot and the text under the progress bar. Redrawn only on a change."""
+        if (status, word, details) != self.shown_scan_state:
+            self.shown_scan_state = (status, word, details)
+            self.scan_dot.set_status(status, word)
+            self.scan_message.setText(details)
+
     def fiber_color(self, index, fiber):
-        return QtGui.QColor(fiber["color"] or theme.trace_color(index))
+        """The color of the ROI of this fiber, as chosen in the ROI list."""
+        return QtGui.QColor(fiber["color"] or default_roi_color(index))
 
     def show_scan_map(self, result):
         """One picture of all fiber maps: each fiber in its ROI color, brighter where it lit up."""
@@ -297,7 +335,7 @@ class ScanView(QtWidgets.QWidget):
         found = [fiber for fiber in result["fibers"] if fiber["found"] and "x_v" in fiber]
         self.map_markers.setData([fiber["x_v"] for fiber in found], [fiber["y_v"] for fiber in found])
         for fiber in found:
-            label = pg.TextItem(str(fiber["number"]), color="w", anchor=(0, 1))
+            label = pg.TextItem(str(fiber["number"]), color=COLOR["text"], anchor=(0, 1))
             label.setPos(fiber["x_v"], fiber["y_v"])
             self.map_plot.addItem(label)
             self.map_labels.append(label)
@@ -310,21 +348,20 @@ class ScanView(QtWidgets.QWidget):
             if item.widget() is not None:
                 item.widget().deleteLater()
         for row, fiber in enumerate(result["fibers"]):
+            # The square has the color of the fiber in the map.
+            self.fiber_rows_layout.addWidget(color_square_label(self.fiber_color(row, fiber)), row, 0)
             name = QtWidgets.QLabel(f"{fiber['number']} {fiber['name']}")
-            name.setStyleSheet(f"color: {self.fiber_color(row, fiber).name()};")
-            self.fiber_rows_layout.addWidget(name, row, 0)
+            self.fiber_rows_layout.addWidget(name, row, 1)
             if not fiber["found"]:
-                missing = QtWidgets.QLabel("not found")
-                theme.set_style_flag(missing, "warning", True)
-                self.fiber_rows_layout.addWidget(missing, row, 1)
+                self.fiber_rows_layout.addWidget(StatusDot("warning", "Not found"), row, 2, 1, 2)
                 continue
             x_v, y_v = fiber["x_v"], fiber["y_v"]
-            self.fiber_rows_layout.addWidget(QtWidgets.QLabel(f"{x_v:.3f}, {y_v:.3f} V"), row, 1)
+            self.fiber_rows_layout.addWidget(numbers_label(f"{x_v:.3f}, {y_v:.3f} V"), row, 2)
             go_button = QtWidgets.QPushButton("Go to")
             go_button.setToolTip("Point the mirrors at this fiber. The laser gate is not changed.")
             # x_v=..., y_v=... keep the values of this turn of the loop.
             go_button.clicked.connect(lambda checked, x_v=x_v, y_v=y_v: self.run(self.board.go_to, x_v, y_v))
-            self.fiber_rows_layout.addWidget(go_button, row, 2)
+            self.fiber_rows_layout.addWidget(go_button, row, 3)
 
     # ----- display -----
 
@@ -342,8 +379,13 @@ class ScanView(QtWidgets.QWidget):
         try:
             self.show_status(self.board.status())
         except Exception as error:
-            self.manual_message.setText(str(error))
-            self.manual_message.show()
+            self.show_board_error(str(error))
+
+    def show_board_error(self, text):
+        """An error the board reports, "" for none."""
+        self.manual_message.setText(text)
+        self.manual_dot.setVisible(text != "")
+        self.manual_message.setVisible(text != "")
 
     def show_status(self, status):
         """Show what the board reports: where the mirrors are, and what can be pressed."""
@@ -355,8 +397,7 @@ class ScanView(QtWidgets.QWidget):
         self.x_now.setText(f"{status['x_v']:.3f} V")
         self.y_now.setText(f"{status['y_v']:.3f} V")
         self.position_marker.setData([status["x_v"]], [status["y_v"]])
-        self.manual_message.setText(status["error"])
-        self.manual_message.setVisible(status["error"] != "")
+        self.show_board_error(status["error"])
         if limits_changed:
             self.x_spin.setRange(-status["x_limit_v"], status["x_limit_v"])
             self.y_spin.setRange(-status["y_limit_v"], status["y_limit_v"])
