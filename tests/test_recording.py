@@ -241,3 +241,18 @@ def test_frame_rate_for_the_files_can_be_given(recorder, tmp_path):
     wait_for(lambda: not recorder.status()["recording"])
     recorder.stop()
     assert files.read_tif_header(tmp_path / "data" / f"{name}.tif")["fps"] == 50.0
+
+
+def test_aux_write_error_does_not_stop_the_movie(recorder, tmp_path, monkeypatch):
+    def broken_write(self, computer_time, frame_info, roi_values):
+        raise OSError("aux disk problem")
+
+    monkeypatch.setattr(files.AuxWriter, "write", broken_write)
+    name = recorder.start_recording(ROIS, n_frames=30)
+    wait_for(lambda: not recorder.status()["recording"])
+    recorder.stop()
+    status = recorder.status()
+    assert "aux disk problem" in status["error"] and "movie is still being saved" in status["error"]
+    assert status["frames_saved"] == 30 and status["frames_dropped"] == 0
+    assert files.read_tif(tmp_path / "data" / f"{name}.tif").shape[0] == 30
+    assert files.read_h5(tmp_path / "data" / f"{name}_config.h5")["frames_saved"] == 30

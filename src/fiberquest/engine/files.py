@@ -156,10 +156,18 @@ def read_tif_header(path):
 
 
 def _as_h5_value(value):
-    """Turn a Python value into something HDF5 can hold as an attribute."""
+    """Turn a Python value into something HDF5 can hold as an attribute.
+
+    True and False are written as the numbers 1 and 0: MATLAB reads the HDF5
+    true/false type as text, which is awkward to use.
+    """
     if value is None:
         return ""
-    if isinstance(value, (bool, int, float, str, np.generic, np.ndarray)):
+    if isinstance(value, (bool, np.bool_)):
+        return np.uint8(value)
+    if isinstance(value, np.ndarray):
+        return value.astype(np.uint8) if value.dtype == bool else value
+    if isinstance(value, (int, float, str, np.generic)):
         return value
     if isinstance(value, (list, tuple)):
         if all(isinstance(item, str) for item in value):
@@ -167,7 +175,7 @@ def _as_h5_value(value):
         try:
             array = np.asarray(value)
             if array.dtype.kind in "biuf":
-                return array
+                return _as_h5_value(array)
         except ValueError:
             pass
     return str(value)
@@ -179,7 +187,8 @@ def write_values(group, values):
     A dictionary becomes a group of its own. Under the name "tables" every
     entry {table name: {column name: list}} becomes a group with one dataset
     per column. Everything else becomes an attribute: numbers, text and lists
-    of numbers stay what they are; other things are written as text.
+    of numbers stay what they are (true and false become 1 and 0); other things
+    are written as text.
     """
     for name, value in values.items():
         name = str(name)
@@ -188,8 +197,8 @@ def write_values(group, values):
                 table = group.require_group(str(table_name))
                 for column_name, column in columns.items():
                     if not isinstance(column, np.ndarray):
-                        column = _as_h5_value(list(column))
-                    table.create_dataset(str(column_name), data=column)
+                        column = list(column)
+                    table.create_dataset(str(column_name), data=_as_h5_value(column))
         elif is_dataclass(value) and not isinstance(value, type):
             write_values(group.require_group(name), asdict(value))
         elif isinstance(value, dict):

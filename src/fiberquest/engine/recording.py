@@ -103,6 +103,7 @@ class Recorder:
         self._frames_dropped = 0
         self._error = None
         self._frames_to_record = None  # None: record until stop() is called
+        self._movie_failed = False  # True: the movie cannot be written, frames are lost
 
     # --- ROIs and data for the display -------------------------------------
 
@@ -277,7 +278,11 @@ class Recorder:
             self.camera.model, trigger_mode, fiber_set, rois, sections,
         )
         movie_writer = files.TifWriter(movie_path, fps, acquisition_start)
-        aux_writer = files.AuxWriter(aux_path, name, fps, acquisition_start, rois)
+        try:
+            aux_writer = files.AuxWriter(aux_path, name, fps, acquisition_start, rois)
+        except Exception:
+            movie_writer.close()
+            raise
 
         with self._lock:
             self._rois = rois
@@ -312,6 +317,7 @@ class Recorder:
             self._frames_saved = 0
             self._frames_dropped = 0
             self._error = None
+            self._movie_failed = False
             if not self._recording:
                 self._stack_name = None
         self.camera.start(trigger_mode)
@@ -371,7 +377,7 @@ class Recorder:
                 if self._recording:
                     if max_waiting_frames is None:
                         max_waiting_frames = max(10, int(MAX_WAITING_FRAMES_BYTES / frame.nbytes))
-                    if self._write_queue.qsize() < max_waiting_frames and self._error is None:
+                    if self._write_queue.qsize() < max_waiting_frames and not self._movie_failed:
                         self._write_queue.put((frame, arrival_time, frame_info))
                     else:
                         # The frame truly cannot be saved: the disk is too slow or writing failed.
@@ -413,28 +419,40 @@ class Recorder:
 
     def _writer_loop(self, movie_writer, aux_writer, config_path, rois):
         """Write every frame from the queue to the files, then close them."""
-        failed = False
+        aux_failed = False
         try:
             while True:
                 item = self._write_queue.get()
                 if item is None:
                     break
-                if failed:
+                if self._movie_failed:
                     # After an error only empty the queue; these frames are lost.
                     with self._lock:
                         self._frames_dropped += 1
                     continue
+                frame, arrival_time, frame_info = item
                 try:
-                    frame, arrival_time, frame_info = item
                     movie_writer.write(frame)  # the movie first
                     with self._lock:
                         self._frames_saved = movie_writer.n_frames
+                except Exception as error:
+                    self._movie_failed = True
+                    log.exception("Writing the movie stopped")
+                    self._set_error(f"Writing stopped: {error}")
+                    continue
+                if aux_failed:
+                    continue
+                try:
                     # Row i of the aux signals belongs to frame i of the movie.
                     aux_writer.write(arrival_time, frame_info, roi_means(frame, rois))
                 except Exception as error:
-                    failed = True
-                    log.exception("Writing stopped")
-                    self._set_error(f"Writing stopped: {error}")
+                    # The movie goes on: a problem in the aux file must not cost frames.
+                    aux_failed = True
+                    log.exception("Writing the aux file stopped")
+                    self._set_error(
+                        f"Writing the _aux.h5 file stopped after {aux_writer.n_rows} frames; "
+                        f"the movie is still being saved. ({error})"
+                    )
         finally:
             for close in (movie_writer.close, aux_writer.close):
                 try:

@@ -46,6 +46,7 @@ Written and closed before the camera starts; opened again once at the end to add
 - `/galvo_calibration` attributes, when a fiber scan was done: `time`, `summary`, `fiber_number`, `fiber_name`, `fiber_found`, `x_v`, `y_v` (one entry per fiber, NaN volts where not found), `volts_to_sensor` and `sensor_to_volts` (2 x 3 matrices, when the fit was possible), `fit_error_px`.
 - `/protocol`, when the experiment runs a protocol: attributes `name`, `seed`, `n_trials`, `planned_frames`, `frame_ms`, `protocol_yaml` (the protocol file as YAML text); group `/protocol/trials` with one dataset per column, one entry per trial: `trial`, `block`, `fiber`, `name`, `power_mw`, `start_frame`, `stim_frame`, `stim_frames`, `post_frames`. Frames count from 0, so `stim_frame + 1` is the first stimulation frame in MATLAB.
 - New content goes in as a new group through `config_sections` of `start_recording` (`files.write_values`: a dictionary becomes a group, numbers, text and lists become attributes, `"tables"` become groups of datasets).
+- True and false are written as the numbers 1 and 0 (`uint8`) in both HDF5 files, because MATLAB reads the HDF5 true/false type as text.
 - `finish_config_h5` tries again for a few seconds if another program has the file open.
 
 ## `_aux.h5` signals
@@ -59,7 +60,7 @@ Every signal is a dataset that grows along its first axis and has the attributes
 - `/roi_traces/values`: raw mean of each ROI, array (frames, ROIs), with attributes `roi_names` and `roi_numbers`. Not there for a recording without ROIs.
 - Row i of these belongs to frame i of the movie.
 - Not built yet: the signals of the NI board (about 10 channels at 10 kHz). They go into their own group in this file, one dataset per channel with the same three attributes plus the physical channel (for example `Dev1/ai4`).
-- Rows are collected in memory and written about once a second, then the file is flushed. A crash loses at most the last second of these signals and never a frame of the movie. Writing the movie always comes first.
+- Rows are collected in memory and written about once a second, then the file is flushed. A crash loses at most the last second of these signals and never a frame of the movie. Writing the movie always comes first, and an error while writing this file is reported but does not stop the movie.
 - On Windows a file name that is only `aux.h5` cannot be made (`AUX` is a reserved name); with the stack name in front it is fine.
 
 ## StackID

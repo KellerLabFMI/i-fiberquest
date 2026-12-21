@@ -115,6 +115,10 @@ def test_config_h5_holds_everything(tmp_path):
     assert values["protocol"]["trials"]["name"] == ["a", "b"]
     assert list(values["protocol"]["trials"]["trial"]) == [1, 2]
     assert values["settings"]["hardware"]["board"] == "simulated"
+    # True and false are saved as 1 and 0, which MATLAB reads as numbers.
+    with h5py.File(path, "r") as f:
+        assert f.attrs["finished"].dtype == np.uint8
+        assert f["rois/is_background"].dtype == np.uint8
     assert "empty" not in values
 
     files.finish_config_h5(path, 123, 2)

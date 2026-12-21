@@ -221,7 +221,7 @@ Why three and not one: the movie opens in Fiji, Python and MATLAB as it is, and 
 ### 6.1 `.tif` movie
 
 - BigTIFF (a normal TIFF stops at 4 GB, about 30 minutes at 50 Hz and 160 x 400), unsigned 16-bit, no compression, one page per frame.
-- Every frame is written as a complete page as it arrives. A copy of the file taken at any moment is a valid movie, so a recording that is stopped early or a program that dies loses no saved frame. Measured on the development computer: about 0.3 ms per frame of 160 x 400, the same after 90 000 frames.
+- Every frame is written as a complete page as it arrives. A copy of the file taken at any moment is a valid movie, so a recording that is stopped early or a program that dies loses no saved frame. Measured on the development computer: about 0.3 ms per frame of 160 x 400 (6.4 MB/s needed at 50 Hz), the same after 90 000 frames, and about 1.5 ms per full frame of 1200 x 1200 (118 MB/s needed at 41 Hz; whether the rig disk keeps that up for a long recording is not measured yet).
 - The standard `ImageDescription` tag of the first page holds a short JSON text, so a script can tell in milliseconds how a `.tif` was recorded without reading frames:
 
   `{"technique": "fiber_photometry", "fps": 50.0, "acquisition_start": "2026-12-21T14:43:40.123+01:00"}`
@@ -248,7 +248,7 @@ Written and closed before the camera starts. Opened once more at the end to add 
 | `/galvo_calibration` attributes | When a fiber scan was done: time, summary, per fiber number, name, found, x and y volts, the two fitted 2 x 3 matrices, fit error |
 | `/protocol` | When a protocol runs: name, seed, number of trials, planned frames, frame length, the protocol as YAML text, and `/protocol/trials` with one dataset per column of the trial list |
 
-`finished` is false until the recording was closed in the normal way; then `frames_saved` is the number of pages in the movie.
+`finished` is 0 until the recording was closed in the normal way; then `frames_saved` is the number of pages in the movie. True and false are written as 1 and 0 in both HDF5 files, because MATLAB reads the HDF5 true/false type as text.
 
 ### 6.3 `_aux.h5` signals
 
@@ -263,7 +263,7 @@ Every signal is a dataset with the attributes `description`, `unit` and `samplin
 
 - Row i of each belongs to frame i of the movie.
 - **Not built yet:** the signals of the NI board (section 3.2, about 10 channels at 10 kHz). They will be a group of this file, one dataset per channel, with the same three attributes plus the physical channel (for example `Dev1/ai4`). About 720 MB for 10 channels and 15 minutes as 64-bit numbers.
-- The file is written about once a second while the recording runs. If the program dies, at most the last second of these signals is missing, never a frame of the movie. An HDF5 file that was open when the computer lost power can be unreadable; this is the reason the configuration is in its own file.
+- The file is written about once a second while the recording runs. If the program dies, at most the last second of these signals is missing, never a frame of the movie. An error while writing this file is shown as a problem and the movie goes on. An HDF5 file that was open when the computer lost power can be unreadable; this is the reason the configuration is in its own file.
 
 ### 6.4 StackID
 
