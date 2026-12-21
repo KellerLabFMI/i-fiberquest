@@ -23,7 +23,7 @@ from labstyle import SIZE, Panel, ProblemStrip, StatusDot, set_kind
 
 from fiberquest.engine import fiber_sets
 from fiberquest.engine import protocol as protocols
-from fiberquest.engine.calibration import result_for_pii
+from fiberquest.engine.calibration import result_for_config
 from fiberquest.engine.camera import CAMERA_NAMES
 from fiberquest.engine.config import save_config
 from fiberquest.engine.daq import BOARD_NAMES, hardware_values
@@ -932,7 +932,7 @@ class MainWindow(QtWidgets.QMainWindow):
             rois,
             recipe_values=recipe_to_values(self.recipe),
             fiber_set=self.image_view.fiber_set_label(),
-            pii_sections={"galvo_calibration": result_for_pii(self.scan_view.calibration_result)},
+            config_sections={"galvo_calibration": result_for_config(self.scan_view.calibration_result)},
         )
         self.planned_frames = started["total_frames"]
         self.experiment_running = True
@@ -984,9 +984,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 n_frames=n_frames,
                 fiber_set=self.image_view.fiber_set_label(),
                 # The fiber positions found by the last fiber scan, if there was one.
-                pii_sections={
-                    "galvo_calibration": result_for_pii(self.scan_view.calibration_result)
+                config_sections={
+                    "galvo_calibration": result_for_config(self.scan_view.calibration_result),
+                    "experiment_recipe": recipe_to_values(self.recipe),
                 },
+                fps=self.recipe.frame_rate_hz,
             )
         except Exception as error:
             QtWidgets.QMessageBox.warning(self, "Experiment", str(error))

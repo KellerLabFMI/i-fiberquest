@@ -1,5 +1,4 @@
 import collections
-import configparser
 import time
 
 import numpy as np
@@ -9,7 +8,7 @@ from fiberquest.engine import files, recording
 from fiberquest.engine.camera import create_camera
 from fiberquest.engine.config import Config
 from fiberquest.engine.recording import Recorder
-from fiberquest.engine.traces import Roi
+from fiberquest.engine.traces import Roi, number_rois, roi_means
 
 ROIS = [Roi("a", 30, 30, 10), Roi("b", 60, 40, 10), Roi("bg", 5, 5, 3, is_background=True)]
 
@@ -61,37 +60,43 @@ def test_recording_makes_all_files(recorder, tmp_path):
     assert 60 < n_frames < 130
 
     folder = tmp_path / "data"
-    movie = files.read_pid(folder / f"{name}.pid")
+    movie = files.read_tif(folder / f"{name}.tif")
     assert movie.shape == (n_frames, 80, 100)
+    header = files.read_tif_header(folder / f"{name}.tif")
+    assert header["technique"] == "fiber_photometry" and header["fps"] == 100.0
 
-    pii = configparser.ConfigParser()
-    pii.read(folder / f"{name}.pii")
-    assert int(pii["camera"]["frames_saved"]) == n_frames
-    assert pii["camera"]["trigger_mode"] == "internal"
-    assert pii["camera"]["roi_width"] == "100"
+    config = files.read_h5(folder / f"{name}_config.h5")
+    assert config["frames_saved"] == n_frames and config["finished"]
+    assert config["stack_name"] == name and config["fps"] == 100.0
+    assert config["acquisition_start"] == header["acquisition_start"]
+    assert config["trigger_mode"] == "internal"
+    assert config["camera"]["roi_width"] == 100
+    assert files.rois_from_config(config) == number_rois(list(ROIS))
+    # The program settings are in the file too.
+    assert config["settings"]["file_prefix"] == "S1-T"
 
-    assert files.load_rois(folder / f"{name}_rois.csv") == ROIS
-
-    lines = (folder / f"{name}_traces.csv").read_text().splitlines()
-    assert lines[0] == "frame,a,b,bg"
-    assert len(lines) == n_frames + 1
-    assert lines[1].split(",")[0] == "1"
-    assert lines[-1].split(",")[0] == str(n_frames)
+    aux = files.read_h5(folder / f"{name}_aux.h5")
+    assert aux["frames"]["computer_time_s"].shape == (n_frames,)
+    values = aux["roi_traces"]["values"]
+    assert values.shape == (n_frames, 3)
     # The saved trace is the ROI mean of the saved frame.
-    first_values = [float(text) for text in lines[1].split(",")[1:]]
-    from fiberquest.engine.traces import roi_means
+    assert np.allclose(values[0], roi_means(movie[0], ROIS))
+    assert np.allclose(values[-1], roi_means(movie[-1], ROIS))
 
-    assert np.allclose(first_values, roi_means(movie[0], ROIS), atol=0.001)
+    # Three files and the stackID counter, nothing else.
+    assert sorted(path.name for path in folder.iterdir()) == [
+        f"{name}.tif", f"{name}_aux.h5", f"{name}_config.h5", "stackid.txt",
+    ]
 
     # The next recording gets the next stackID.
     assert recorder.start_recording(ROIS) == "S1-T2"
     recorder.stop()
 
 
-def test_pid_is_readable_during_the_recording(recorder, tmp_path):
+def test_movie_is_readable_during_the_recording(recorder, tmp_path):
     name = recorder.start_recording(ROIS)
     wait_for(lambda: recorder.status()["frames_saved"] >= 10)
-    movie = files.read_pid(tmp_path / "data" / f"{name}.pid")  # file still open
+    movie = files.read_tif(tmp_path / "data" / f"{name}.tif")  # file still open
     assert movie.shape[0] >= 10
     assert movie.shape[1:] == (80, 100)
     recorder.stop()
@@ -124,7 +129,7 @@ def test_preview_saves_nothing_and_gives_traces(recorder, tmp_path):
     assert status["running"] and not status["recording"]
     assert status["stack_name"] is None
     recorder.stop()
-    assert not (tmp_path / "data").exists() or list((tmp_path / "data").glob("*.pid")) == []
+    assert not (tmp_path / "data").exists() or list((tmp_path / "data").glob("*.tif")) == []
 
     frames, values = recorder.new_trace_samples()
     frames, values = recorder.new_trace_samples()
@@ -153,7 +158,7 @@ def test_changed_config_is_used_at_next_recording(recorder, tmp_path):
     wait_for(lambda: recorder.status()["frames_saved"] >= 3)
     recorder.stop()
     assert name == "S1-T100"
-    assert (tmp_path / "other" / "S1-T100.pid").exists()
+    assert (tmp_path / "other" / "S1-T100.tif").exists()
 
 
 def test_low_disk_space_refuses_to_record(recorder, tmp_path, monkeypatch):
@@ -171,7 +176,7 @@ def test_external_trigger_fails_cleanly_with_simulated_camera(recorder, tmp_path
     status = recorder.status()
     assert not status["running"] and not status["recording"]
     # Files are closed and valid (empty movie), and a new recording works.
-    assert files.read_pid(tmp_path / "data" / "S1-T1.pid").shape[0] == 0
+    assert files.read_tif(tmp_path / "data" / "S1-T1.tif").shape[0] == 0
     assert recorder.start_recording(ROIS) == "S1-T2"
     recorder.stop()
 
@@ -191,17 +196,18 @@ def test_camera_error_is_reported_and_files_are_closed(recorder, tmp_path):
     del recorder.camera.get_frame
     recorder.stop()
 
-    movie = files.read_pid(tmp_path / "data" / f"{name}.pid")
-    pii = configparser.ConfigParser()
-    pii.read(tmp_path / "data" / f"{name}.pii")
-    assert int(pii["camera"]["frames_saved"]) == movie.shape[0] >= 5
+    movie = files.read_tif(tmp_path / "data" / f"{name}.tif")
+    config = files.read_h5(tmp_path / "data" / f"{name}_config.h5")
+    assert config["frames_saved"] == movie.shape[0] >= 5
+    aux = files.read_h5(tmp_path / "data" / f"{name}_aux.h5")
+    assert aux["roi_traces"]["values"].shape[0] == movie.shape[0]
 
 
 def test_write_error_is_reported(recorder, monkeypatch):
     def broken_write(self, frame):
         raise OSError("disk full")
 
-    monkeypatch.setattr(files.PidWriter, "write", broken_write)
+    monkeypatch.setattr(files.TifWriter, "write", broken_write)
     recorder.start_recording(ROIS)
     wait_for(lambda: recorder.status()["error"] is not None)
     wait_for(lambda: recorder.status()["frames_dropped"] > 0)
@@ -216,16 +222,22 @@ def test_recording_with_fixed_length_stops_by_itself(recorder, tmp_path):
     wait_for(lambda: not recorder.status()["recording"])
     recorder.stop()
     assert recorder.status()["frames_saved"] == 30
-    movie = files.read_pid(tmp_path / "data" / f"{name}.pid")
+    movie = files.read_tif(tmp_path / "data" / f"{name}.tif")
     assert movie.shape[0] == 30
 
 
-def test_frame_log_has_one_line_per_saved_frame(recorder, tmp_path):
+def test_aux_file_has_one_row_per_saved_frame(recorder, tmp_path):
     name = recorder.start_recording(ROIS, n_frames=20)
     wait_for(lambda: not recorder.status()["recording"])
     recorder.stop()
-    lines = (tmp_path / "data" / f"{name}_frames.csv").read_text().splitlines()
-    assert lines[0] == "frame,computer_time_s,camera_frame_number,camera_time_s"
-    assert len(lines) == 21
-    camera_numbers = [int(line.split(",")[2]) for line in lines[1:]]
-    assert camera_numbers == list(range(1, 21))  # no gap: the camera lost no frame
+    frames = files.read_h5(tmp_path / "data" / f"{name}_aux.h5")["frames"]
+    assert frames["computer_time_s"].shape == (20,)
+    # No gap: the camera lost no frame.
+    assert frames["camera_frame_number"].tolist() == list(range(1, 21))
+
+
+def test_frame_rate_for_the_files_can_be_given(recorder, tmp_path):
+    name = recorder.start_recording(ROIS, n_frames=5, fps=50)
+    wait_for(lambda: not recorder.status()["recording"])
+    recorder.stop()
+    assert files.read_tif_header(tmp_path / "data" / f"{name}.tif")["fps"] == 50.0

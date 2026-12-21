@@ -37,7 +37,7 @@ class SettingsForm(QtWidgets.QWidget):
         position = 0
         for setting in settings:
             if setting.hidden:
-                continue  # fixed or computed; only written to the .pii
+                continue  # fixed or computed; only written to the _config.h5
             widget = self.make_widget(setting)
             widget.setEnabled(not setting.read_only)
             # Each field is one cell: the label above, the widget under it.

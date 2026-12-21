@@ -10,53 +10,69 @@ paths:
 # Output file formats
 
 Source: `docs/specification.md` section 6. Keep this file and the spec in agreement.
+Decided by Leonardo on 21 December 2026. It replaces the lab formats `.pid`, `.pii`, `.lvd`, `.ach` and the `_rois.csv`, `_traces.csv`, `_frames.csv`, `_protocol.yaml`, `_trials.csv` files.
 
-All files of one recording share one base name: `S1-T<stackID>.<ext>`.
+A recording makes exactly three files. The stack ID is the file name and is not repeated inside the movie.
 
-## `.pid` movie (same layout as lab `.wid`)
+| File | Content |
+|---|---|
+| `S1-T<stackID>.tif` | The movie |
+| `S1-T<stackID>_config.h5` | All settings and everything else that describes the recording |
+| `S1-T<stackID>_aux.h5` | Signals recorded during the recording |
 
-- No file header. The file is just frames, one after the other.
-- Each frame: `uint16` height, `uint16` width, then height x width pixels as `uint16`.
-- Little-endian.
-- Pixels in column order (MATLAB order): `frame.astype("<u2").tobytes(order="F")` for an array of shape (height, width).
-- No timestamp pixels (unlike pco `.wid`). Frame times come from the aux file. Do not use the `'meta'` option of `load_wid_data` on `.pid` files.
-- Write each frame as it arrives so the file is valid after an early stop.
+All writers and readers are in `engine/files.py`.
 
-## `.pii` camera settings
+## `.tif` movie
 
-Text, `.wii` style: a `[section]` line, then `name = value` lines. Python's `configparser` writes this.
-At least: frame rate, exposure time, camera ROI (position and size), binning, bit depth mode, number of frames saved, camera model.
+- BigTIFF (normal TIFF stops at 4 GB), `uint16`, one page per frame, no compression. Written with `tifffile`.
+- Write each frame as its own complete page (`contiguous=False`) and flush, so the file is a valid movie after an early stop or a crash. Do not use `contiguous=True`: tifffile then writes the page list only on close, and a crash leaves a movie of one frame.
+- `ImageDescription` tag of the first page: a short JSON text with exactly these fields.
+  - `technique`: how it was recorded, `"fiber_photometry"` (`files.TECHNIQUE`).
+  - `fps`: frame rate in Hz.
+  - `acquisition_start`: date and time the recording was started, ISO 8601 with time zone, for example `2026-12-21T14:43:40.123+01:00` (computer clock, taken just before the camera starts).
+- `Software` tag: `FiberQuest <version>`.
+- No other text from tifffile (`metadata=None`). No timestamps in the pixels.
+- Read the header without loading frames with `files.read_tif_header(path)`.
 
-## `.lvd` aux data (status: Proposed, header meaning to confirm)
+## `_config.h5` configuration
 
-- 32-byte header: four 64-bit big-endian numbers (assumed `float64`, `>f8`; check against the example file): sampling rate, number of channels, date-time number, input range. Numbers 3 and 4 were inferred from one file.
-- Then samples as `>f8`, interleaved: all channels for time point 1, then all channels for time point 2, and so on.
-- Write with numpy: `data.astype(">f8").tofile(f)` for an array of shape (n_samples, n_channels) in C order.
-- About 720 MB for 10 channels, 15 minutes, 10 kHz.
+Written and closed before the camera starts; opened again once at the end to add the final numbers. It is never open while frames are written.
 
-## `.ach` aux channel list
+- `/` attributes: `file_type`, `format_version`, `software`, `stack_name`, `technique`, `fps`, `acquisition_start`, `acquisition_end`, `trigger_mode` (`internal` or `external`), `fiber_set` (name of the fiber set in use, with "(changed, not saved)" added if the ROIs differed from the saved set; empty if none), `movie_file`, `aux_file`, `frames_saved`, `frames_dropped`, `finished` (true once the recording was closed in the normal way).
+- `/camera` attributes: `camera_model` and every camera setting under the name the camera uses (frame rate, exposure, camera ROI position and size, binning, bit depth, ...).
+- `/rois`: one dataset per column, one entry per ROI: `number`, `name`, `x`, `y`, `radius`, `is_background`, `color`. `number` is the fixed number of the ROI in its fiber set. x is the centre column and y the centre row, in pixels of the saved frame.
+- `/settings`: the program settings of `config/fiberquest.yaml` at the start of the recording (hardware, recipe, folders, ...). Nested settings are nested groups.
+- `/experiment_recipe` attributes: the experiment recipe in use (experiments started from the GUI).
+- `/galvo_calibration` attributes, when a fiber scan was done: `time`, `summary`, `fiber_number`, `fiber_name`, `fiber_found`, `x_v`, `y_v` (one entry per fiber, NaN volts where not found), `volts_to_sensor` and `sensor_to_volts` (2 x 3 matrices, when the fit was possible), `fit_error_px`.
+- `/protocol`, when the experiment runs a protocol: attributes `name`, `seed`, `n_trials`, `planned_frames`, `frame_ms`, `protocol_yaml` (the protocol file as YAML text); group `/protocol/trials` with one dataset per column, one entry per trial: `trial`, `block`, `fiber`, `name`, `power_mw`, `start_frame`, `stim_frame`, `stim_frames`, `post_frames`. Frames count from 0, so `stim_frame + 1` is the first stimulation frame in MATLAB.
+- New content goes in as a new group through `config_sections` of `start_recording` (`files.write_values`: a dictionary becomes a group, numbers, text and lists become attributes, `"tables"` become groups of datasets).
+- `finish_config_h5` tries again for a few seconds if another program has the file open.
 
-Text file. For each channel: name, value range, key, description, physical channel (for example `Dev1/ai4`).
-Copy the exact layout from a lab example file before writing the writer.
+## `_aux.h5` signals
+
+Every signal is a dataset that grows along its first axis and has the attributes `description`, `unit` and `sampling_rate_hz`.
+
+- `/` attributes: `file_type`, `format_version`, `software`, `stack_name`, `acquisition_start`, `movie_file`, `config_file`.
+- `/frames/computer_time_s`: when the frame reached the program, seconds since the first frame.
+- `/frames/camera_frame_number`: the camera's own count; a jump means the camera or its driver lost frames; -1 if not reported.
+- `/frames/camera_time_s`: start of exposure on the camera clock (Prime 95B frame metadata); NaN if not reported.
+- `/roi_traces/values`: raw mean of each ROI, array (frames, ROIs), with attributes `roi_names` and `roi_numbers`. Not there for a recording without ROIs.
+- Row i of these belongs to frame i of the movie.
+- Not built yet: the signals of the NI board (about 10 channels at 10 kHz). They go into their own group in this file, one dataset per channel with the same three attributes plus the physical channel (for example `Dev1/ai4`).
+- Rows are collected in memory and written about once a second, then the file is flushed. A crash loses at most the last second of these signals and never a frame of the movie. Writing the movie always comes first.
+- On Windows a file name that is only `aux.h5` cannot be made (`AUX` is a reserved name); with the stack name in front it is fine.
 
 ## StackID
 
-- One number in a text file on the shared drive.
+- One number in a text file. A local counter file for now; its path and the save folder are in `config/fiberquest.yaml` and can be changed from the app. Later on the shared drive.
 - At recording start: read, add one, write back, use the new number. Lock the file while doing this (Proposed).
-- If the shared drive is not reachable, refuse to record with a clear message (Proposed).
+- If the file is not reachable, refuse to record with a clear message.
 
 ## Checks
 
-- Before start: enough free disk space (`shutil.disk_usage`).
+- Before start: enough free disk space (`shutil.disk_usage`); none of the three files exists already (nothing is ever overwritten).
 - After stop: frames saved == camera triggers sent; warn if not.
 
-## Minimal version files (Proposed, see spec section 5.3)
+## Fiber sets (not recording files)
 
-- `<name>_rois.csv`: the ROI set used for the recording. Header `name,x,y,radius,is_background,color,number`. `number` is the fixed number of the ROI in its fiber set (the name can change, the number does not); files without this column are numbered 1, 2, ... in file order. x is the centre column and y the centre row, in pixels of the saved frame. `color` is the display color (for example `#4dd0e1`); files without this column still load.
-- `<name>_traces.csv`: raw mean of each ROI for every saved frame. Header `frame` then the ROI names. The frame column counts from 1 and is the position in the `.pid`.
-- The `.pii` also holds `trigger_mode` (`internal` or `external`) and `fiber_set` (name of the fiber set in use, with "(changed, not saved)" added if the ROIs differed from the saved set; empty if none).
-- The `.pii` has a section `[galvo_calibration]` when a fiber scan was done: `time`, `summary`, one line `fiber_<number> = <name>; x_v <volts>; y_v <volts>` (or `not found`) per ROI, and `volts_to_sensor` and `sensor_to_volts` (6 numbers each, a 2 x 3 matrix row by row) when the fit was possible.
-- Fiber sets (not recording files): one `<set name>.csv` per set in the fiber set folder (`fiber_set_folder` in `config/fiberquest.yaml`, default `config/fiber_sets`), same format as `_rois.csv`, but with positions in pixels of the whole sensor and a first line `# positions in sensor pixels` (older sets without this line are in image pixels). Saving replaces the file; no older versions are kept.
-- StackID: a local counter file for now. Its path and the save folder are in `config/fiberquest.yaml` and can be changed from the app.
-- `<name>_frames.csv` (Proposed): one line per saved frame. Header `frame,computer_time_s,camera_frame_number,camera_time_s`. `frame` is the position in the `.pid`. `camera_frame_number` is the camera's own count; a jump means the camera or its driver lost frames. `camera_time_s` is the start of exposure on the camera clock (Prime 95B frame metadata), empty if not reported. Camera timestamps are never written into the pixels.
-- `<name>_protocol.yaml` and `<name>_trials.csv` (Proposed, spec section 7.6): written when the experiment runs a protocol. The first is a copy of the protocol file. The second has three comment lines (`# seed`, `# frame_ms`, `# total_frames`), then the header `trial,block,fiber,name,power_mw,start_frame,stim_frame,stim_frames,post_frames` and one row per trial; frames count from 0, so `stim_frame + 1` is the position of the first stimulation frame in the `.pid`. The `.pii` gets a section `[protocol]` (name, seed, trials, planned_frames).
+One `<set name>.csv` per set in the fiber set folder (`fiber_set_folder` in `config/fiberquest.yaml`, default `config/fiber_sets`). Header `name,x,y,radius,is_background,color,number`, with positions in pixels of the whole sensor and a first line `# positions in sensor pixels` (older sets without this line are in image pixels; files without the `color` or `number` column still load). Saving replaces the file; no older versions are kept.

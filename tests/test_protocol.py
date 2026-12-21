@@ -111,10 +111,12 @@ def test_never_twice_with_one_fiber_is_refused():
         p.make_schedule(protocol, seed=1)
 
 
-def test_schedule_file(tmp_path):
+def test_schedule_table():
     schedule = p.make_schedule(example(), seed=2)
-    path = tmp_path / "trials.csv"
-    p.save_schedule(path, schedule)
-    lines = path.read_text(encoding="utf-8").splitlines()
-    assert lines[0] == "# seed 2"
-    assert len(lines) == 4 + 20
+    table = p.schedule_table(schedule)
+    assert list(table) == [
+        "trial", "block", "fiber", "name", "power_mw", "start_frame", "stim_frame",
+        "stim_frames", "post_frames",
+    ]
+    assert all(len(column) == 20 for column in table.values())
+    assert table["trial"] == list(range(1, 21))

@@ -19,7 +19,6 @@ mirrors parked) and the recording goes on to its end: raw data first.
 import logging
 import threading
 import time
-from pathlib import Path
 
 import yaml
 
@@ -63,7 +62,7 @@ class ProtocolRun:
 
     # --- start ------------------------------------------------------------
 
-    def start(self, protocol_values, rois, recipe_values=None, fiber_set="", pii_sections=None,
+    def start(self, protocol_values, rois, recipe_values=None, fiber_set="", config_sections=None,
               seed=None):
         """Check everything, start the recording and the stimulation.
 
@@ -108,26 +107,30 @@ class ProtocolRun:
         }
         board.prepare_pulse_plan(plan)  # refuses here if the board or the laser is not ready
 
-        sections = dict(pii_sections or {})
+        sections = dict(config_sections or {})
+        # Everything about the protocol goes into the group "protocol" of the _config.h5.
         sections["protocol"] = {
             "name": protocol.name,
-            "seed": str(schedule.seed),
-            "trials": str(len(schedule.trials)),
-            "planned_frames": str(schedule.total_frames),
+            "seed": int(schedule.seed),
+            "n_trials": len(schedule.trials),
+            "planned_frames": int(schedule.total_frames),
+            "frame_ms": float(schedule.frame_ms),
+            # The protocol file as it was, as YAML text.
+            "protocol_yaml": yaml.safe_dump(
+                protocols.protocol_to_dict(protocol), sort_keys=False, allow_unicode=True
+            ),
+            "tables": {"trials": protocols.schedule_table(schedule)},
         }
+        sections["experiment_recipe"] = recipe
         try:
             name = self.recorder.start_recording(
                 rois,
                 trigger_mode="external" if board.triggers_camera else "internal",
                 n_frames=schedule.total_frames,
                 fiber_set=fiber_set,
-                pii_sections=sections,
+                config_sections=sections,
+                fps=recipe.frame_rate_hz,
             )
-            folder = Path(self.recorder.config.save_folder)
-            with open(folder / f"{name}_protocol.yaml", "w", encoding="utf-8") as f:
-                yaml.safe_dump(protocols.protocol_to_dict(protocol), f, sort_keys=False,
-                               allow_unicode=True)
-            protocols.save_schedule(folder / f"{name}_trials.csv", schedule)
             board.start_pulse_plan()
         except Exception:
             board.make_safe()

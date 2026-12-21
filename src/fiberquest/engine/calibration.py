@@ -363,20 +363,27 @@ class FiberScan:
         return result
 
 
-def result_for_pii(result):
-    """The scan result as {name: text}, for the section "galvo_calibration" of the .pii."""
+def result_for_config(result):
+    """The scan result as {name: value}, for the group "galvo_calibration" of the _config.h5.
+
+    Per fiber there is one entry in each of fiber_number, fiber_name, fiber_found,
+    x_v and y_v (NaN where the fiber was not found). The two fits are 2 x 3 matrices.
+    """
     if result is None:
         return {}
-    lines = {"time": result["time"], "summary": result["message"]}
-    for fiber in result["fibers"]:
-        key = f"fiber_{fiber['number']}"
-        if fiber["found"]:
-            lines[key] = f"{fiber['name']}; x_v {fiber['x_v']:.4f}; y_v {fiber['y_v']:.4f}"
-        else:
-            lines[key] = f"{fiber['name']}; not found"
+    fibers = result["fibers"]
+    values = {
+        "time": result["time"],
+        "summary": result["message"],
+        "fiber_number": [int(fiber["number"]) for fiber in fibers],
+        "fiber_name": [str(fiber["name"]) for fiber in fibers],
+        "fiber_found": [bool(fiber["found"]) for fiber in fibers],
+        "x_v": [float(fiber["x_v"]) if fiber["found"] else float("nan") for fiber in fibers],
+        "y_v": [float(fiber["y_v"]) if fiber["found"] else float("nan") for fiber in fibers],
+    }
     for name in ("volts_to_sensor", "sensor_to_volts"):
         if result[name] is not None:
-            lines[name] = " ".join(f"{value:.6g}" for value in np.asarray(result[name]).ravel())
+            values[name] = np.asarray(result[name], dtype=float)
     if result["fit_error_px"] is not None:
-        lines["fit_error_px"] = f"{result['fit_error_px']:.2f}"
-    return lines
+        values["fit_error_px"] = float(result["fit_error_px"])
+    return values

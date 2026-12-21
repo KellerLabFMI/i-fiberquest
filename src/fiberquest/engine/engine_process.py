@@ -195,7 +195,8 @@ class RemoteRecorder:
         return self._link.call("recorder", "start_preview")
 
     def start_recording(
-        self, rois, trigger_mode="internal", n_frames=None, fiber_set="", pii_sections=None
+        self, rois, trigger_mode="internal", n_frames=None, fiber_set="", config_sections=None,
+        fps=None,
     ):
         self._link.call("recorder", "set_config", self.config)
         return self._link.call(
@@ -205,7 +206,8 @@ class RemoteRecorder:
             trigger_mode=trigger_mode,
             n_frames=n_frames,
             fiber_set=fiber_set,
-            pii_sections=pii_sections,
+            config_sections=config_sections,
+            fps=fps,
         )
 
     def stop(self):
@@ -323,12 +325,12 @@ class RemoteProtocolRun:
         self._link = link
         self.config = config
 
-    def start(self, protocol_values, rois, recipe_values=None, fiber_set="", pii_sections=None,
+    def start(self, protocol_values, rois, recipe_values=None, fiber_set="", config_sections=None,
               seed=None):
         self._link.call("recorder", "set_config", self.config)
         return self._link.call(
             "protocol_run", "start", protocol_values, list(rois), recipe_values=recipe_values,
-            fiber_set=fiber_set, pii_sections=pii_sections, seed=seed,
+            fiber_set=fiber_set, config_sections=config_sections, seed=seed,
         )
 
     def stop(self):

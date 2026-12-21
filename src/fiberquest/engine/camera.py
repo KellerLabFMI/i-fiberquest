@@ -41,7 +41,7 @@ class Setting:
     unit: str = ""
     read_only: bool = False
     # Hidden settings are not shown in the settings window, but they are written
-    # to the .pii like all others.
+    # to the _config.h5 like all others.
     hidden: bool = False
 
 
@@ -455,7 +455,7 @@ def turn_off_post_processing(cam):
     contains "ENABLED". Every such parameter is set to 0 and read back.
 
     Returns (report, still_on):
-    report    one line of text for the .pii file, for example
+    report    one line of text for the _config.h5 file, for example
               "off: DESPECKLE BRIGHT HIGH, DENOISING; no switch found: X"
     still_on  names of features that are still enabled after trying
     """
@@ -554,7 +554,7 @@ class Prime95B(Camera):
         # Together they select the bit depth mode. The Prime 95B has 16 bit only
         # with exactly these three values (camera check on the rig, 15 Dec 2026),
         # and 16 bit is what we record, so they are fixed and not shown in the
-        # settings window. They are still written to the .pii.
+        # settings window. They are still written to the _config.h5.
         for name, label, value in [
             ("readout_port", "Readout port", 0),
             ("speed", "Speed index", 1),
@@ -581,7 +581,7 @@ class Prime95B(Camera):
                 read_only=True,
             )
         )
-        # Information the camera reports at start. Shown in the form and written to the .pii.
+        # Information the camera reports at start. Shown in the form and written to the _config.h5.
         for name, label in [
             ("speed_name", "Speed"),
             ("gain_name", "Gain"),
@@ -746,7 +746,7 @@ class Prime95B(Camera):
         self._check_roi_fits(self.SENSOR_WIDTH, self.SENSOR_HEIGHT)
         cam = self._cam
 
-        # Cooling, and the temperature at the start for the .pii. A problem here is
+        # Cooling, and the temperature at the start for the _config.h5. A problem here is
         # only logged: it must not prevent a recording.
         problem = self._apply_cooling()
         if problem:

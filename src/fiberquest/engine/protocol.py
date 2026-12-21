@@ -316,19 +316,21 @@ def expected_frames(protocol, frame_ms=DEFAULT_FRAME_MS):
     return to_frames(total_ms, frame_ms)
 
 
-def save_schedule(path, schedule):
-    """Write the trial list of a recording as a text table (one row per trial)."""
-    lines = [
-        f"# seed {schedule.seed}",
-        f"# frame_ms {schedule.frame_ms:g}",
-        f"# total_frames {schedule.total_frames}",
-        "trial,block,fiber,name,power_mw,start_frame,stim_frame,stim_frames,post_frames",
-    ]
-    for t in schedule.trials:
-        c = t.condition
-        name = c.name.replace(",", " ")
-        lines.append(
-            f"{t.number},{t.block},{c.fiber},{name},{c.power_mw:g},"
-            f"{t.start_frame},{t.stim_frame},{t.stim_frames},{t.post_frames}"
-        )
-    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+def schedule_table(schedule):
+    """The trial list as columns {column name: list}, one entry per trial.
+
+    Frames count from 0, so stim_frame is the index of the first stimulation
+    frame in the movie when it is read with Python (stim_frame + 1 in MATLAB).
+    """
+    trials = schedule.trials
+    return {
+        "trial": [t.number for t in trials],
+        "block": [t.block for t in trials],
+        "fiber": [t.condition.fiber for t in trials],
+        "name": [str(t.condition.name) for t in trials],
+        "power_mw": [float(t.condition.power_mw) for t in trials],
+        "start_frame": [t.start_frame for t in trials],
+        "stim_frame": [t.stim_frame for t in trials],
+        "stim_frames": [t.stim_frames for t in trials],
+        "post_frames": [t.post_frames for t in trials],
+    }

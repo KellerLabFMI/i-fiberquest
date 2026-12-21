@@ -1,7 +1,9 @@
 import time
 
 import pytest
+import yaml
 
+from fiberquest.engine import files
 from fiberquest.engine import protocol as p
 from fiberquest.engine.camera import create_camera
 from fiberquest.engine.config import Config
@@ -74,11 +76,16 @@ def test_protocol_runs_to_its_end_and_saves_its_files(tmp_path):
     assert not board.laser_on
     # Saved next to the movie: a copy of the protocol and the trial list.
     name = started["stack_name"]
-    saved = p.protocol_from_dict(__import__("yaml").safe_load((tmp_path / f"{name}_protocol.yaml").read_text()))
-    assert saved == short_protocol()
-    lines = (tmp_path / f"{name}_trials.csv").read_text().splitlines()
-    assert lines[0] == "# seed 4" and len(lines) == 4 + 8
-    assert "[protocol]" in (tmp_path / f"{name}.pii").read_text()
+    config = files.read_h5(tmp_path / f"{name}_config.h5")
+    saved = config["protocol"]
+    assert p.protocol_from_dict(yaml.safe_load(saved["protocol_yaml"])) == short_protocol()
+    assert saved["seed"] == 4 and saved["n_trials"] == 8
+    assert saved["planned_frames"] == schedule.total_frames
+    assert saved["name"] == short_protocol().name
+    assert saved["trials"]["trial"].tolist() == list(range(1, 9))
+    assert saved["trials"]["stim_frame"].tolist() == [t.stim_frame for t in schedule.trials]
+    assert config["experiment_recipe"]["frame_rate_hz"] == config["fps"] == 200.0
+    assert sorted(path.suffix for path in tmp_path.glob(f"{name}*")) == [".h5", ".h5", ".tif"]
     # Every stimulation was told to the display.
     assert len(recorder.new_stim_events()) == 8
 
@@ -98,7 +105,7 @@ def test_protocol_that_cannot_run_starts_nothing(tmp_path):
         with pytest.raises(RuntimeError, match="emission is off"):
             run.start(p.protocol_to_dict(short_protocol()), rois, RECIPE)
         assert not recorder.status()["recording"]
-        assert list(tmp_path.glob("*.pid")) == []
+        assert list(tmp_path.glob("*.tif")) == []
     finally:
         recorder.close()
 

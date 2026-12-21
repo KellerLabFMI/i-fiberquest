@@ -91,8 +91,16 @@ def test_fiber_scan_finds_the_simulated_fibers(tmp_path):
     # Afterwards: laser off, mirrors parked.
     assert not board.laser_on and not board.laser_assumed_on and board.position() == (0.0, 0.0)
 
-    # The result goes into the .pii as its own section.
-    path = tmp_path / "test.pii"
-    files.write_pii(path, {}, 0, "simulated", sections={"galvo_calibration": calibration.result_for_pii(result)})
-    text = path.read_text()
-    assert "[galvo_calibration]" in text and "fiber_1 = f0; x_v" in text and "fiber_9 = empty; not found" in text
+    # The result goes into the _config.h5 as its own group.
+    path = tmp_path / "test_config.h5"
+    files.write_config_h5(
+        path, "test", 50, "", {}, "simulated",
+        sections={"galvo_calibration": calibration.result_for_config(result)},
+    )
+    saved = files.read_h5(path)["galvo_calibration"]
+    assert saved["fiber_number"][0] == 1 and saved["fiber_name"][0] == "f0"
+    assert saved["fiber_found"][0] and np.isfinite(saved["x_v"][0])
+    last = saved["fiber_name"].index("empty")
+    assert saved["fiber_number"][last] == 9 and not saved["fiber_found"][last]
+    assert np.isnan(saved["x_v"][last])
+    assert saved["sensor_to_volts"].shape == (2, 3)

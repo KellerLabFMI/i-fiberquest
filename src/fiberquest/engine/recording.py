@@ -22,12 +22,11 @@ Use from a script:
     print(name, recorder.status())
     recorder.close()
 
-A recording makes four files in config.save_folder:
-    <name>.pid          movie
-    <name>.pii          camera settings and number of frames saved
-    <name>_rois.csv     the ROIs used
-    <name>_traces.csv   mean of each ROI for every saved frame
-    <name>_frames.csv   per frame: arrival time, camera frame number, camera time
+A recording makes three files in config.save_folder (see engine/files.py):
+    <name>.tif          movie (BigTIFF; technique, fps and start time in its header)
+    <name>_config.h5    camera settings, ROIs, program settings, number of frames saved
+    <name>_aux.h5       per frame: arrival time, camera frame number, camera time,
+                        mean of each ROI
 
 How it works: one thread reads every frame from the camera. During a recording
 it hands each frame to a second thread that writes the files. The display only
@@ -220,14 +219,18 @@ class Recorder:
         self._start_acquisition("internal")
 
     def start_recording(
-        self, rois, trigger_mode="internal", n_frames=None, fiber_set="", pii_sections=None
+        self, rois, trigger_mode="internal", n_frames=None, fiber_set="", config_sections=None,
+        fps=None,
     ):
         """Start saving a new recording. Returns the stack name, for example "S1-T12".
 
-        pii_sections: more sections for the .pii, {section name: {name: text}},
-        for example the galvo calibration in use.
+        config_sections: more groups for the _config.h5, {group name: {name: value}},
+        for example the galvo calibration in use (see files.write_values).
 
-        fiber_set: name of the fiber set the ROIs come from; written to the .pii.
+        fiber_set: name of the fiber set the ROIs come from; written to the _config.h5.
+
+        fps: frame rate written to the files. None takes the camera's frame rate
+        setting; give it when the NI board sets the rate.
 
         n_frames: stop by itself after this many frames. None records until stop().
         trigger_mode: "internal" (camera clock) or "external" (NI board, not built yet).
@@ -256,23 +259,25 @@ class Recorder:
 
         stack_id = files.next_stack_id(self.config.stack_id_file)
         name = files.stack_name(self.config.file_prefix, stack_id)
-        pid_path = save_folder / f"{name}.pid"
-        pii_path = save_folder / f"{name}.pii"
-        for path in (pid_path, pii_path):
+        movie_path = save_folder / f"{name}.tif"
+        config_path = save_folder / f"{name}_config.h5"
+        aux_path = save_folder / f"{name}_aux.h5"
+        for path in (movie_path, config_path, aux_path):
             if path.exists():
                 raise RuntimeError(f"{path} already exists. Not recording, so nothing is overwritten.")
 
+        if fps is None:
+            fps = self.camera.get_setting("frame_rate_hz")
+        acquisition_start = files.now_text()
+        sections = {"settings": self.config, **(config_sections or {})}
+
         # Open all files first; the camera starts only if that worked.
-        files.save_rois(save_folder / f"{name}_rois.csv", rois)
-        files.write_pii(
-            pii_path, self.camera.list_settings(), 0, self.camera.model, trigger_mode, fiber_set,
-            pii_sections,
+        files.write_config_h5(
+            config_path, name, fps, acquisition_start, self.camera.list_settings(),
+            self.camera.model, trigger_mode, fiber_set, rois, sections,
         )
-        pid_writer = files.PidWriter(pid_path)
-        trace_writer = files.TraceWriter(
-            save_folder / f"{name}_traces.csv", [roi.name for roi in rois]
-        )
-        frame_log_writer = files.FrameLogWriter(save_folder / f"{name}_frames.csv")
+        movie_writer = files.TifWriter(movie_path, fps, acquisition_start)
+        aux_writer = files.AuxWriter(aux_path, name, fps, acquisition_start, rois)
 
         with self._lock:
             self._rois = rois
@@ -283,10 +288,7 @@ class Recorder:
         self._write_queue = queue.Queue()
         self._writer_thread = threading.Thread(
             target=self._writer_loop,
-            args=(
-                pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode, fiber_set,
-                pii_sections,
-            ),
+            args=(movie_writer, aux_writer, config_path, rois),
             name="fiberquest-writer",
         )
         self._recording = True
@@ -409,10 +411,7 @@ class Recorder:
             with self._lock:
                 self._running = False
 
-    def _writer_loop(
-        self, pid_writer, trace_writer, frame_log_writer, pii_path, rois, trigger_mode,
-        fiber_set, pii_sections,
-    ):
+    def _writer_loop(self, movie_writer, aux_writer, config_path, rois):
         """Write every frame from the queue to the files, then close them."""
         failed = False
         try:
@@ -427,34 +426,27 @@ class Recorder:
                     continue
                 try:
                     frame, arrival_time, frame_info = item
-                    pid_writer.write(frame)
-                    frame_log_writer.write(pid_writer.n_frames, arrival_time, frame_info)
-                    # The frame column is the position in the .pid file, counted from 1.
-                    trace_writer.write(pid_writer.n_frames, roi_means(frame, rois))
+                    movie_writer.write(frame)  # the movie first
                     with self._lock:
-                        self._frames_saved = pid_writer.n_frames
+                        self._frames_saved = movie_writer.n_frames
+                    # Row i of the aux signals belongs to frame i of the movie.
+                    aux_writer.write(arrival_time, frame_info, roi_means(frame, rois))
                 except Exception as error:
                     failed = True
                     log.exception("Writing stopped")
                     self._set_error(f"Writing stopped: {error}")
         finally:
-            for close in (pid_writer.close, trace_writer.close, frame_log_writer.close):
+            for close in (movie_writer.close, aux_writer.close):
                 try:
                     close()
                 except Exception as error:
                     self._set_error(f"Closing a file failed: {error}")
             try:
-                # Write the .pii again, now with the final number of frames.
-                files.write_pii(
-                    pii_path,
-                    self.camera.list_settings(),
-                    pid_writer.n_frames,
-                    self.camera.model,
-                    trigger_mode,
-                    fiber_set,
-                    pii_sections,
+                # Add the final number of frames to the configuration file.
+                files.finish_config_h5(
+                    config_path, movie_writer.n_frames, self._frames_dropped + self.camera.frames_lost
                 )
             except Exception as error:
-                self._set_error(f"Writing the .pii file failed: {error}")
+                self._set_error(f"Writing the _config.h5 file failed: {error}")
             # The recording is over, also if it ended by an error and not by stop().
             self._recording = False

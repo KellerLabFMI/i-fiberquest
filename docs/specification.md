@@ -28,9 +28,9 @@ The software does not have to look fancy. It has to be reliable and simple to ch
 | Master clock | The NI board times everything | Decided |
 | Computers | One computer for movie, aux and display | Proposed |
 | Main outputs | Raw movie + aux file per recording | Decided |
-| Movie format | Raw binary, same layout as the lab `.wid` files, extension `.pid` | Decided |
-| Movie settings file | Text file, extension `.pii` | Decided |
-| Aux format | Lab `.lvd` + `.ach` format, 10 kHz, up to about 10 channels | Proposed |
+| Movie format | BigTIFF, one page per frame, `<name>.tif`, with a short JSON header (technique, fps, start time). Section 6.1 | Decided 21 Dec 2026 |
+| Configuration file | HDF5, `<name>_config.h5`: all settings and everything else that describes the recording. Section 6.2 | Decided 21 Dec 2026 |
+| Aux format | HDF5, `<name>_aux.h5`: every signal with a description, a unit and a sampling rate. 10 kHz, up to about 10 channels from the NI board (not built). Section 6.3 | Decided 21 Dec 2026 |
 | File names | Lab naming with a stackID read from a shared text file | Decided |
 | Recording | One continuous movie per recording | Decided |
 | Session length | 5 to 15 minutes | Decided |
@@ -95,8 +95,8 @@ Source: Prime 95B manual (2019 edition) and the PyVCAM 2.3.2 source. Nothing her
 - **50 Hz needs fewer rows.** With exposure + rows x row time + dark gap <= 20 ms and a 5 ms dark gap: 16-bit allows about 500 rows at 5 ms exposure or 250 rows at 10 ms; 12-bit allows about 960 or 480 rows. Full frame at 50 Hz in 16-bit is not possible.
 - **Trigger.** "Edge Mode": each rising edge starts one frame, exposure time set in software. This is the mode for experiments. The manual does not give the minimum trigger pulse width or the trigger delay; measure them on the rig.
 - **Expose out.** With "Any Row" the signal is high while any row is exposing, which is exposure + rows x row time. Low means the sensor is dark, so this is the signal for placing laser pulses. The expose-out mode also changes when the camera accepts the next trigger.
-- **Frame metadata.** The camera can send a frame number and timestamps (about 20 us accurate) next to each image without changing pixels. FiberQuest turns this on and writes it to `<name>_frames.csv`.
-- **Processing that changes pixels.** Despeckle filters are on by factory default; PrimeEnhance (denoising) and PrimeLocate also change the data. **Decided:** raw data only. FiberQuest switches every such feature off at each camera start, writes what it did to the `.pii` (`post_processing`), and refuses to start if one stays on. The factory per-pixel gain and offset correction cannot be switched off.
+- **Frame metadata.** The camera can send a frame number and timestamps (about 20 us accurate) next to each image without changing pixels. FiberQuest turns this on and writes it to the group `/frames` of `<name>_aux.h5`.
+- **Processing that changes pixels.** Despeckle filters are on by factory default; PrimeEnhance (denoising) and PrimeLocate also change the data. **Decided:** raw data only. FiberQuest switches every such feature off at each camera start, writes what it did to the `_config.h5` (`post_processing`), and refuses to start if one stays on. The factory per-pixel gain and offset correction cannot be switched off.
 - **Lost frames.** PyVCAM silently throws away the oldest frame when its buffer is full. FiberQuest uses a large buffer (up to 500 frames or about 1 GB) and counts every gap in the driver's frame count as dropped frames.
 - **Connection.** PCIe is the safer choice. On USB 3 the camera needs its own port with no hub.
 
@@ -109,9 +109,9 @@ Still open: section 11, points 18 and 19.
 - Default camera settings are the ones used in Teledyne Beacon on the rig: port 0 (CMOS), speed 1 (100 MHz), gain 1 (HDR, 16 bit), exposure 5 ms, region x 300, y 300, 600 x 600, binning 1, expose out Any Row, clearing Never, all despeckle filters off. Beacon shows ADC offset 100; FiberQuest reads it from the camera for the "Bias offset" setting. The temperature setpoint (-10 in Beacon) is not set by FiberQuest.
 - The first live run stopped with "Acquisition not active" (PyVCAM reports this when PVCAM says the camera is idle). Cause not known yet. `uv run python -m fiberquest.engine.camera_check` runs a live acquisition step by step, adding one FiberQuest setting at a time, and writes `logs/camera_check.txt`.
 - Result of the step by step check on the rig (PyVCAM 2.3.2, PVCAM 3.10.2, firmware 20.31, chip GS144BSI): every single FiberQuest setting works. The cause of the failure was that FiberQuest asked the camera for its readout time right after the start: that stops the acquisition at once (confirmed on the rig). **Rule: ask nothing from the camera while an acquisition runs, except frames.** Read before the start, the readout time is wrong (0.041 ms for 600 rows), so FiberQuest computes it: rows x 20.56 us in 16 bit (measured: 12.336 ms for 600 rows), rows x 10.42 us in 12 bit (from the manual, not measured). Binning does not shorten it.
-- Camera region (decided 15 Dec 2026): the user sets only width and height. The region is always in the middle of the sensor, because the centre of the field of view is the best part. ROI x and y are computed (corner on an even pixel), not shown in the settings window, and still written to the `.pii`. Fiber ROI positions are in pixels of the image, so when the region or the binning is changed in the Camera settings window, the GUI moves the fiber ROIs to stay on the same place of the sensor. Open: fiber set files hold image pixels of the region in use when they were saved; a set saved with one region is wrong with another (see section 11).
-- Readout port, speed and gain are fixed to port 0, speed 1, gain 1: the only combination with 16 bit on this camera. They are not shown in the settings window and are still written to the `.pii`.
-- Cooling (decided 15 Dec 2026, not tested on the camera yet): fan speed (High, Medium, Low) and sensor temperature setpoint are camera settings in the Camera settings window, default fan Medium and 0 °C. The camera's fan choice "Off" is not offered, because it is only for liquid cooling. Both are sent to the camera when it is opened, when the setting is changed and before every start, always while the camera is stopped. The window also shows the sensor temperature, read only while stopped. Fan speed, setpoint and the temperature at the start are written to the `.pii` with the other settings. Keep one setpoint across sessions, so the dark signal stays the same.
+- Camera region (decided 15 Dec 2026): the user sets only width and height. The region is always in the middle of the sensor, because the centre of the field of view is the best part. ROI x and y are computed (corner on an even pixel), not shown in the settings window, and still written to the `_config.h5`. Fiber ROI positions are in pixels of the image, so when the region or the binning is changed in the Camera settings window, the GUI moves the fiber ROIs to stay on the same place of the sensor. Open: fiber set files hold image pixels of the region in use when they were saved; a set saved with one region is wrong with another (see section 11).
+- Readout port, speed and gain are fixed to port 0, speed 1, gain 1: the only combination with 16 bit on this camera. They are not shown in the settings window and are still written to the `_config.h5`.
+- Cooling (decided 15 Dec 2026, not tested on the camera yet): fan speed (High, Medium, Low) and sensor temperature setpoint are camera settings in the Camera settings window, default fan Medium and 0 °C. The camera's fan choice "Off" is not offered, because it is only for liquid cooling. Both are sent to the camera when it is opened, when the setting is changed and before every start, always while the camera is stopped. The window also shows the sensor temperature, read only while stopped. Fan speed, setpoint and the temperature at the start are written to the `_config.h5` with the other settings. Keep one setpoint across sessions, so the dark signal stays the same.
 - Status on 15 Dec 2026: live view with the internal trigger works in the app on the rig. Not tested on the camera yet: recording to disk, and everything with the external (NI board) trigger.
 - The camera opens at port 0, speed 0 (12 bit), clearing Pre-Exposure. Speed 0 offers gains 1 to 3 (Full well, Balanced, Sensitivity; 12 bit); speed 1 offers only gain 1 (HDR, 16 bit). Binning 1 and 2. Exposure modes: Internal Trigger, Edge Trigger, Trigger first.
 - Measured frame rates, 5 ms exposure, 16 bit: full frame 12.6 Hz with clearing Pre-Exposure and 33.7 Hz with clearing Never; 600 rows with clearing Never 57.7 Hz (5 ms + 12 ms readout, so 20 us per row holds). Clearing Never matters a lot for speed.
@@ -141,7 +141,7 @@ Every experiment is recorded the same way, so recordings stay comparable. There 
 - Frame rate 50 Hz, region 160 rows x 400 columns in the middle of the sensor, exposure 11 ms (the longest that fits is 11.2 ms with a 0.5 ms margin), laser pulse 5 ms.
 - In an experiment the NI board triggers every frame and places the laser pulse at a fixed delay after the trigger (exposure + readout + margin).
 - The recipe is a named block in the configuration file, shown on the Settings tab "Experiment acquisition" with a bar of one frame period drawn to scale. It is meant to be set once on the rig. A second named recipe can be added later without other changes.
-- The left panel shows the recipe as one read-only line under the protocol dropdown, for example "50 Hz, 11 ms, 160 x 400". The values are written to the `.pii`.
+- The left panel shows the recipe as one read-only line under the protocol dropdown, for example "50 Hz, 11 ms, 160 x 400". The values are written to the `_config.h5`.
 - The check that exposure + readout + pulse + margin fit in the frame period stays as a guard at every start.
 - Built (`engine/recipe.py`): the app sends exposure, frame rate and region to the camera at start and when the recipe changes; these are no longer on the Camera tab. The Settings tab shows the frame budget as one line of text; the bar drawn to scale is not built. A recipe that does not fit is refused when it is changed and at the start of an experiment.
 - The simulated camera has its 9 fibers in the middle of the sensor (3 x 3, 120 px apart sideways, 50 px apart in height, radius 18 px), so the bundle fits in the recipe region.
@@ -181,11 +181,11 @@ First working version: camera, live view, ROIs, live traces and saving. No NI bo
 
 | Topic | Choice | Status |
 |---|---|---|
-| Acquisition modes | Two separate modes. "internal": the camera runs on its own clock (live view). "external": each frame is started by a trigger from the NI board (experiments). The mode is given when the camera starts; it is not a camera setting. All other camera settings are shared by both modes. The mode is written to the `.pii`. | Decided |
+| Acquisition modes | Two separate modes. "internal": the camera runs on its own clock (live view). "external": each frame is started by a trigger from the NI board (experiments). The mode is given when the camera starts; it is not a camera setting. All other camera settings are shared by both modes. The mode is written to the `_config.h5`. | Decided |
 | External mode | The NI board part is not built yet. The simulated camera refuses "external"; the Prime 95B code maps it to the edge trigger mode but is untested. | Not built yet |
 | Timing in this version | Live view and recordings both use the camera's internal clock, so there is no shared clock with aux signals yet. | Proposed |
-| ROI file | `<name>_rois.csv`, text, header `name,x,y,radius,is_background,color` (`color` is the display color of the ROI and its trace). ROIs are circles in pixels of the saved frame. The same format is used for saved ROI sets. | Proposed |
-| Trace file | `<name>_traces.csv`, text, header `frame` then the ROI names, one line per saved frame, written during the recording. `frame` counts from 1 (frame 1 is the first frame in the `.pid`). Values are raw ROI means, no background subtraction. | Proposed |
+| ROIs | Group `/rois` of `<name>_config.h5` (section 6.2). ROIs are circles in pixels of the saved frame. Saved fiber sets stay text files (`<set name>.csv`, header `name,x,y,radius,is_background,color,number`). | Decided 21 Dec 2026 |
+| Traces | `/roi_traces/values` of `<name>_aux.h5` (section 6.3), one row per saved frame, written during the recording. Values are raw ROI means, no background subtraction. | Decided 21 Dec 2026 |
 | Configuration file | `config/fiberquest.yaml` in the repository: save folder, stackID file, default camera, file prefix. Can be edited from the app; a change is used at the next recording. | Proposed |
 | StackID | Local counter file (default `data/stackid.txt`) until the shared path is known. Its location is set in the configuration file. No file lock yet. | Proposed |
 | Disk space check | A recording is refused with less than 5 GB free (the planned length is not known in this version). | Proposed |
@@ -206,36 +206,64 @@ Reading frames from the camera and writing them to disk must lose as few frames 
 
 ## 6. Output files
 
-All files of one recording share one name and differ only in the extension, following the lab convention: `S1-T<stackID>.<ext>`.
+Decided by Leonardo on 21 December 2026 and built the same day (simulated camera only). It replaces the lab formats (movie as raw binary, settings as text, aux in the lab binary format) and the separate text files for ROIs, traces, frame times, protocol and trial list.
+
+A recording makes exactly three files. The stack ID is the file name.
 
 | File | Content | Format |
 |---|---|---|
-| `.pid` | Photometry movie | Raw binary, lab `.wid` layout |
-| `.pii` | Camera settings | Text, like the lab `.wii` |
-| `.lvd` | Aux traces | Lab format (Proposed) |
-| `.ach` | Aux channel list | Lab format (Proposed) |
-| protocol copy | The protocol used | Text (extension to choose) |
-| trial log | One line per trial: number, condition, site, power, frame number | Text (extension to choose) |
-| calibration copy | Calibration used | Text (extension to choose) |
+| `S1-T<stackID>.tif` | Photometry movie | BigTIFF, one page per frame |
+| `S1-T<stackID>_config.h5` | All settings and everything else that describes the recording | HDF5 |
+| `S1-T<stackID>_aux.h5` | Signals recorded during the recording | HDF5 |
 
-### 6.1 `.pid` layout (same as `.wid`, taken from `load_wid_data.m`)
+Why three and not one: the movie opens in Fiji, Python and MATLAB as it is, and a problem in one file cannot damage the others. The configuration file is only open for a moment at the start and at the end, so it cannot be harmed while frames are written.
 
-- No file header; the file is a sequence of frames.
-- Each frame: two unsigned 16-bit numbers (image height, then width), followed by all pixels as unsigned 16-bit numbers.
-- Little-endian byte order.
-- Pixels are stored column by column (MATLAB order). In Python: `frame.tobytes(order="F")` for a frame array of shape (height, width).
-- The pco camera writes a timestamp into the first 14 pixels of each `.wid` frame. The `.pid` file does **not** contain this. Frame times come from the aux file. The `'meta'` option of `load_wid_data` therefore must not be used on `.pid` files.
+### 6.1 `.tif` movie
 
-### 6.2 `.pii` content
+- BigTIFF (a normal TIFF stops at 4 GB, about 30 minutes at 50 Hz and 160 x 400), unsigned 16-bit, no compression, one page per frame.
+- Every frame is written as a complete page as it arrives. A copy of the file taken at any moment is a valid movie, so a recording that is stopped early or a program that dies loses no saved frame. Measured on the development computer: about 0.3 ms per frame of 160 x 400, the same after 90 000 frames.
+- The standard `ImageDescription` tag of the first page holds a short JSON text, so a script can tell in milliseconds how a `.tif` was recorded without reading frames:
 
-Text file in the same style as `.wii` (`[section]` line, then `name = value` lines). At least: frame rate, exposure time, camera ROI (position and size), binning, bit depth mode, number of frames saved, camera model.
+  `{"technique": "fiber_photometry", "fps": 50.0, "acquisition_start": "2026-12-21T14:43:40.123+01:00"}`
 
-### 6.3 `.lvd` and `.ach` (as seen in the lab example file)
+  - `technique`: how it was recorded.
+  - `fps`: frame rate in Hz.
+  - `acquisition_start`: date and time the recording was started, ISO 8601 with the time zone. Computer clock, taken just before the camera starts.
+  - No stack ID: that is the file name.
+- The standard `Software` tag holds `FiberQuest <version>`.
+- No timestamps in the pixels. Frame times are in the aux file.
+- In Python: `fiberquest.engine.files.read_tif_header(path)`, or `tifffile.TiffFile(path).pages[0].description`. In MATLAB: `imfinfo` or the `Tiff` class, tag `ImageDescription`.
 
-- `.lvd`: 32-byte header of four 64-bit big-endian numbers (sampling rate, number of channels, a date-time number, input range), then the samples as 64-bit big-endian numbers, one value per channel per time point.
-- `.ach`: text file with, for each channel: name, value range, key, description, physical channel (for example `Dev1/ai4`).
-- The meaning of header numbers 3 and 4 is inferred from one file and should be confirmed.
-- Size: about 720 MB for 10 channels and 15 minutes.
+### 6.2 `_config.h5` configuration
+
+Written and closed before the camera starts. Opened once more at the end to add the number of frames saved.
+
+| Where | Content |
+|---|---|
+| `/` attributes | `stack_name`, `technique`, `fps`, `acquisition_start`, `acquisition_end`, `trigger_mode`, `fiber_set`, `movie_file`, `aux_file`, `frames_saved`, `frames_dropped`, `finished`, `software`, `format_version`, `file_type` |
+| `/camera` attributes | Camera model and every camera setting, under the names the camera uses |
+| `/rois` | One dataset per column: `number`, `name`, `x`, `y`, `radius`, `is_background`, `color`. Pixels of the saved frame |
+| `/settings` | The program settings (`config/fiberquest.yaml`) at the start: hardware, folders, recipe, ... |
+| `/experiment_recipe` attributes | The experiment recipe in use |
+| `/galvo_calibration` attributes | When a fiber scan was done: time, summary, per fiber number, name, found, x and y volts, the two fitted 2 x 3 matrices, fit error |
+| `/protocol` | When a protocol runs: name, seed, number of trials, planned frames, frame length, the protocol as YAML text, and `/protocol/trials` with one dataset per column of the trial list |
+
+`finished` is false until the recording was closed in the normal way; then `frames_saved` is the number of pages in the movie.
+
+### 6.3 `_aux.h5` signals
+
+Every signal is a dataset with the attributes `description`, `unit` and `sampling_rate_hz`.
+
+| Signal | Content |
+|---|---|
+| `/frames/computer_time_s` | When each frame reached the program, seconds since the first frame |
+| `/frames/camera_frame_number` | The camera's own count; a jump means the camera or its driver lost frames; -1 if not reported |
+| `/frames/camera_time_s` | Start of exposure on the camera clock; NaN if not reported |
+| `/roi_traces/values` | Raw mean of each ROI, array (frames, ROIs), with `roi_names` and `roi_numbers` |
+
+- Row i of each belongs to frame i of the movie.
+- **Not built yet:** the signals of the NI board (section 3.2, about 10 channels at 10 kHz). They will be a group of this file, one dataset per channel, with the same three attributes plus the physical channel (for example `Dev1/ai4`). About 720 MB for 10 channels and 15 minutes as 64-bit numbers.
+- The file is written about once a second while the recording runs. If the program dies, at most the last second of these signals is missing, never a frame of the movie. An HDF5 file that was open when the computer lost power can be unreadable; this is the reason the configuration is in its own file.
 
 ### 6.4 StackID
 
@@ -326,7 +354,7 @@ conditions:
 - During a run the left panel shows "Trial 12 of 80: fiber 2 V1 right, 5 mW" under the recipe line.
 - Stop ends the run early and the files stay valid. There is no pause.
 - If the stimulation fails during a run (for example the laser link breaks), the laser gate goes off, the mirrors are parked, the message is shown, and the recording goes on to its end.
-- Saved with the recording (names proposed, open point 7): `<name>_protocol.yaml`, a copy of the protocol, and `<name>_trials.csv`, one row per trial (trial, block, fiber, name, power_mw, start_frame, stim_frame, stim_frames, post_frames; frames count from 0) with the seed in the first line. The `.pii` gets a section `[protocol]` with the name, the seed, the number of trials and the planned frames.
+- Saved with the recording: the group `/protocol` of `<name>_config.h5` holds the name, the seed, the number of trials, the planned frames, the protocol itself as YAML text and the trial list (trial, block, fiber, name, power_mw, start_frame, stim_frame, stim_frames, post_frames; frames count from 0). See section 6.2.
 - Simulated board: it only remembers the pulse plan, and the simulated camera times itself. The simulated fiber under the laser answers to each stimulation.
 - NI board (PCIe-6321): not built. A protocol is refused with a clear message. To build on the rig: a counter sends the camera triggers, and the laser gate on a port0 line (hardware-timed) is clocked from the same source. Until then the steps between trials follow the count of frames that arrived; on the rig they should follow the count of triggers sent.
 
@@ -372,7 +400,7 @@ conditions:
 - The rest of the window is either image mode or trace mode. Each mode has its own panel on the right.
 - Image mode: camera image; right panel with contrast (auto or sliders), a small histogram, and the ROI list (add, rename, delete, save, load). Each ROI row has a color button; the color is used for the circle, its label and its trace, and is saved with the ROI set.
 - Trace mode: large trace plot; right panel with y limits (auto or given), number of samples shown, stacked or overlaid, and a ROI list for display only (color button, and an eye button that hides a trace; a hidden ROI is still measured and saved). Below the plot is a bottom panel that holds one exchangeable online analysis widget; the first one is the trigger-aligned traces (below). New widget types are added to the list in `gui/bottom_widgets.py`. All panels inherit from one base class (`OnlineAnalysisPanel`) that holds the shared parts: an On/Off switch at the top right (a panel that is off does no work and forgets its data; the state is remembered), the ROI names and colors, the camera offset, and passing on new data. Each panel reports its own settings; Settings > Online analysis shows one page per panel and the values are kept in the configuration file under `online_analysis`.
-- Fiber sets (decided 15 Dec 2026): the fiber positions belong to the patch cable on the rig, the same for every mouse. A fiber set is a named list of ROIs (for example "standard patch cable", "two fiber test"), one file per set in the fiber set folder, not with the data (`engine/fiber_sets.py`). The folder is chosen in App settings (Browse only). The ROI manager in image mode has the label "Fiber set" and under it one row: a dropdown that only chooses a saved set, and three icon buttons with tooltips: new set from the ROIs on the image, save to the set in use, delete the set in use. The ROI manager has no button to add a background ROI (not used); background ROIs in old files still load. Saving replaces the file; no older versions are kept, because every recording has its own ROI file. The set used last is loaded at start and drawn over the live image, so a shift of the fibers is seen at once. "Move together" moves every ROI by the same amount when one is dragged. A note "Changed, not saved" shows when the ROIs differ from the saved set. The `.pii` names the fiber set. ROI files are no longer loaded or saved by hand. Planned, not built: the laser aim of each fiber computed from its ROI centre through a galvo calibration against the camera.
+- Fiber sets (decided 15 Dec 2026): the fiber positions belong to the patch cable on the rig, the same for every mouse. A fiber set is a named list of ROIs (for example "standard patch cable", "two fiber test"), one file per set in the fiber set folder, not with the data (`engine/fiber_sets.py`). The folder is chosen in App settings (Browse only). The ROI manager in image mode has the label "Fiber set" and under it one row: a dropdown that only chooses a saved set, and three icon buttons with tooltips: new set from the ROIs on the image, save to the set in use, delete the set in use. The ROI manager has no button to add a background ROI (not used); background ROIs in old files still load. Saving replaces the file; no older versions are kept, because every recording has its own ROI file. The set used last is loaded at start and drawn over the live image, so a shift of the fibers is seen at once. "Move together" moves every ROI by the same amount when one is dragged. A note "Changed, not saved" shows when the ROIs differ from the saved set. The `_config.h5` names the fiber set. ROI files are no longer loaded or saved by hand. Planned, not built: the laser aim of each fiber computed from its ROI centre through a galvo calibration against the camera.
 - ROI number and name (decided 15 Dec 2026): each ROI has a fixed number within its set and a name that can be changed. A new ROI takes the smallest free number. Names stay unique. In image mode a double click on a row of the ROI list, or on the circle, opens the name for typing in the row; the Rename button does the same. The ROI list in trace mode shows number and name but cannot rename.
 - Trigger-aligned traces (decided 15 Dec 2026): for quick online viewing only, nothing is saved. At each stimulation a window of the raw ROI means is cut (frames before and after the trigger, set in Settings > Online analysis, with the number of trials kept). Raw windows are kept in memory, grouped by stimulation power (`engine/aligned.py`); dF/F is computed when drawn. F is the raw mean minus the camera bias offset (camera setting "Bias offset", default 100 counts from the Prime 95B manual, to be checked with a dark frame on the rig); the background ROI is not subtracted. F0 is the mean of F before the trigger, per trial. One plot per power, side by side, all ROIs overlaid in their colors (one mouse, at most 4 ROIs for now). Not split by stimulated fiber for now (open). Until the NI board and protocols exist, the only source of stimulation events is the simulated camera (setting "Simulated stimulation"); real events will arrive through the same `Recorder.new_stim_events()`.
 - No menu bar (changed 17 December 2026, see 8.9). The camera and the board are chosen in the Hardware group of the left panel; everything else is in the one Settings window.
@@ -398,7 +426,7 @@ conditions:
 - With 3 or more fibers found that are not on one line, the straight (affine) relation between galvo volts and sensor pixels is fitted from the fiber voltages and the ROI centres (in sensor pixels, so it does not depend on the camera region or binning). The fit error in pixels is shown. Not used yet; it is for aiming at any pixel later.
 - The scan view is split: the live image on the left, the map of the last scan on the right, always visible (empty before the first scan).
 - Shown: a map of the scan in galvo volts with one color per fiber and a cross at each fiber found, and a list of the fibers with their voltages and a "Go to" button each.
-- Saved: the `.pii` of every recording gets a section `[galvo_calibration]` with the time of the scan, the voltages of each fiber and the two fitted matrices.
+- Saved: the `_config.h5` of every recording gets a group `/galvo_calibration` with the time of the scan, the voltages of each fiber and the two fitted matrices.
 - Settings (Settings > Fiber scan): centre, half width, grid points, fine grid points, frames skipped after each move.
 - A fiber counts as found if its region stands out from its map by 5 times the scatter of the map. How strong the autofluorescence really is, and whether the mouse's own signal disturbs the scan, has to be seen on the rig.
 
@@ -473,7 +501,7 @@ This replaces the parts of 7.5, 7.6, 8.9 and 8.12 that say otherwise.
 
 - Full frame: a small toggle button beside Live in the Acquisition group. Live only, for alignment. The camera restarts with the whole sensor (1200 x 1200) and the recipe exposure; the switch takes about a second. A dashed rectangle marks the recipe region and the fiber ROIs are drawn at their true place. While it is on, the recipe line reads "Full frame 1200 x 1200". Pressing Experiment switches it off; it is disabled during an experiment and off at every start of the app.
 - ROIs are visible and can be edited in both views, in Live and during an experiment as before.
-- ROI positions: a fiber set file holds sensor pixels, so the same set is correct in the recipe region and in full frame. The ROI file saved with each recording holds pixels of the saved movie (pixel 0, 0 is the first pixel of the `.pid`), so the analysis needs nothing else. The app converts at the start of each recording; the `.pii` holds the region and binning. A ROI partly outside the recorded region stops the start, with its name in the message. This settles open point 20.
+- ROI positions: a fiber set file holds sensor pixels, so the same set is correct in the recipe region and in full frame. The ROI file saved with each recording holds pixels of the saved movie (pixel 0, 0 is the first pixel of the `.tif`), so the analysis needs nothing else. The app converts at the start of each recording; the `_config.h5` holds the region and binning. A ROI partly outside the recorded region stops the start, with its name in the message. This settles open point 20.
 - ROI lock: after a successful "Find fibers" the ROIs are locked (no move, rename, add or delete) and a lock button in the ROI list shows it. Unlocking is allowed but marks the fiber scan as out of date; a protocol with stimulation then refuses to start until a new scan. ROIs are also locked during every experiment.
 - As built: the Full frame button is right of Live. Fiber set files start with the line `# positions in sensor pixels`; older sets without it are loaded as they are (image pixels) and should be saved again once. While the ROIs are locked after a fiber scan, a button "Unlock the ROIs" is shown under the ROI list. Loading another fiber set is also not possible while locked.
 
@@ -499,8 +527,8 @@ This replaces the parts of 7.5, 7.6, 8.9 and 8.12 that say otherwise.
 3. LED: always on, or switched with the exposure? Power set by a knob or by the software?
 4. Eye camera: which program records it, and how does it get the same stackID and start time?
 5. Does the software need to send or receive a start signal (the lab aux files have a "Shutter" channel for this)?
-6. Confirm the aux format (`.lvd` + `.ach`) and the meaning of the `.lvd` header numbers.
-7. Extensions for the protocol copy, trial log and calibration copy. Proposed and in use since 18 December 2026: `<name>_protocol.yaml` and `<name>_trials.csv` (section 7.6).
+6. Settled 21 December 2026: aux signals go to `<name>_aux.h5` (section 6.3). Still open: the names, units and descriptions of the NI board channels.
+7. Settled 21 December 2026: the protocol copy, trial list and calibration are groups of `<name>_config.h5` (section 6.2).
 8. Record to a local SSD and copy afterwards?
 9. Location calibration method: fluorescent slide, or an automatic galvo scan that looks for the glow of each fiber (to be tested).
 10. dF/F in the trigger-aligned traces (not in the live view): how to define the baseline; subtract a background ROI or not.
@@ -520,7 +548,7 @@ This replaces the parts of 7.5, 7.6, 8.9 and 8.12 that say otherwise.
 ## 12. Suggested build order
 
 1. Engine skeleton with simulated camera, board and laser
-2. File writing (`.pid`, `.pii`, `.lvd`, `.ach`, stackID) and a check that `load_wid_data` reads a `.pid` file
+2. File writing (`.tif`, `_config.h5`, `_aux.h5`, stackID)
 3. Real camera with triggered acquisition; real board with aux recording
 4. GUI: live preview, ROIs, camera settings
 5. GUI: main view with live traces; baseline-only recordings

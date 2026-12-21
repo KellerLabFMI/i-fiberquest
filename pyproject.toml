@@ -11,6 +11,8 @@ dependencies = [
     "pyqtgraph",
     "pyyaml",
     "pyserial>=3.5",
+    "tifffile>=2026.12.12",
+    "h5py>=3.16.0",
 ]
 
 [project.optional-dependencies]

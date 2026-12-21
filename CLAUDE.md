@@ -38,7 +38,7 @@ Photometrics Prime 95B (PyVCAM, triggered by the NI board), Thorlabs GVS002 galv
 - Laser pulses go only in the dark gap of each frame. Refuse to start if exposure + readout + pulse do not fit. Details: `.claude/rules/timing-and-safety.md`.
 - Laser off on stop, on close, and on any error. Never exceed the max power from the config file.
 - Files must stay valid if a recording is stopped early.
-- Output file formats (`.pid`, `.pii`, `.lvd`, `.ach`, stackID): `.claude/rules/file-formats.md`.
+- Output file formats (`.tif` movie, `_config.h5`, `_aux.h5`, stackID): `.claude/rules/file-formats.md`.
 
 ## GUI style
 
@@ -57,7 +57,7 @@ This GUI follows the Keller lab GUI guidelines v1.0.0 (https://github.com/Keller
 ## Build order
 
 1. Engine skeleton with simulated camera, board and laser
-2. File writing and a check that MATLAB `load_wid_data` reads a `.pid` file
+2. File writing (`.tif` movie, `_config.h5`, `_aux.h5`)
 3. Real camera with triggered acquisition; real board with aux recording
 4. GUI: live preview, ROIs, camera settings
 5. GUI: main view with live traces; baseline-only recordings

@@ -80,7 +80,7 @@ def test_recording_is_complete_while_this_process_is_busy(engine, tmp_path):
     assert status["frames_saved"] == 150
     assert status["frames_dropped"] == 0
     assert status["error"] is None
-    movie = files.read_pid(tmp_path / "data" / f"{name}.pid")
+    movie = files.read_tif(tmp_path / "data" / f"{name}.tif")
     assert movie.shape == (150, 80, 100)
 
 
@@ -89,7 +89,7 @@ def test_closing_the_window_side_closes_the_files(engine, tmp_path):
     time.sleep(0.5)
     engine.close()  # no stop() first
     assert not engine.is_alive()
-    movie = files.read_pid(tmp_path / "data" / f"{name}.pid")
+    movie = files.read_tif(tmp_path / "data" / f"{name}.tif")
     assert movie.shape[0] > 10
 
 
@@ -136,20 +136,29 @@ def run_dying_window(tmp_path, rescue_module):
     return data
 
 
+def frames_in_config(path):
+    """frames_saved of a _config.h5, or None while the file is missing or being written."""
+    try:
+        values = files.read_h5(path)
+    except OSError:
+        return None
+    return values["frames_saved"] if values["finished"] else None
+
+
 def test_experiment_finishes_after_the_window_died(tmp_path):
     data = run_dying_window(tmp_path, "rescue_stub")
-    pii = data / "S1-T1.pii"
-    wait_for(lambda: pii.exists() and "frames_saved = 300" in pii.read_text(), timeout=15)
-    assert files.read_pid(data / "S1-T1.pid").shape == (300, 80, 100)
+    wait_for(lambda: frames_in_config(data / "S1-T1_config.h5") == 300, timeout=15)
+    assert files.read_tif(data / "S1-T1.tif").shape == (300, 80, 100)
 
 
 def test_without_rescue_window_the_recording_is_closed_cleanly(tmp_path):
     data = run_dying_window(tmp_path, "")
-    pii = data / "S1-T1.pii"
-    wait_for(lambda: pii.exists() and "frames_saved = 0" not in pii.read_text(), timeout=15)
-    movie = files.read_pid(data / "S1-T1.pid")
+    wait_for(lambda: frames_in_config(data / "S1-T1_config.h5") is not None, timeout=15)
+    movie = files.read_tif(data / "S1-T1.tif")
     assert 50 < movie.shape[0] < 300  # stopped early, but only whole frames
-    assert f"frames_saved = {movie.shape[0]}" in pii.read_text()
+    assert frames_in_config(data / "S1-T1_config.h5") == movie.shape[0]
+    aux = files.read_h5(data / "S1-T1_aux.h5")
+    assert aux["frames"]["computer_time_s"].shape[0] == movie.shape[0]
 
 
 def test_board_commands_cross_the_process(engine):

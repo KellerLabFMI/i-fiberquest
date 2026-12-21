@@ -198,10 +198,10 @@ def test_gui_live_rois_modes_and_experiment(tmp_path):
         assert image_view.circles[0].translatable
 
         save_folder = tmp_path / "data"
-        for ending in [".pid", ".pii", "_rois.csv", "_traces.csv"]:
+        for ending in [".tif", "_config.h5", "_aux.h5"]:
             path = save_folder / f"{stack_name}{ending}"
             assert path.exists(), path
-        assert (save_folder / f"{stack_name}.pid").stat().st_size > 0
+        assert (save_folder / f"{stack_name}.tif").stat().st_size > 0
 
         window.mode_tabs.setCurrentWidget(image_view)
 
@@ -399,8 +399,11 @@ def test_gui_runs_a_protocol_after_a_fiber_scan(tmp_path):
         assert window.protocol_run.status()["trial"] == 8
         stack_name = status["stack_name"]
         folder = tmp_path / "data"
-        assert (folder / f"{stack_name}_protocol.yaml").exists()
-        assert len((folder / f"{stack_name}_trials.csv").read_text().splitlines()) == 4 + 8
+        from fiberquest.engine import files
+
+        config = files.read_h5(folder / f"{stack_name}_config.h5")
+        assert len(config["protocol"]["trials"]["trial"]) == 8
+        assert "galvo_calibration" in config
         assert not engine.board.status()["laser_on"]
     finally:
         close_window(window)

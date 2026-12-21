@@ -47,7 +47,7 @@ class ScanView(QtWidgets.QWidget):
         self.shown_scan_state = None
         self.shown_result_key = None
         self.reported_scan_error = ""
-        # The last scan that found at least one fiber. Written to the .pii of recordings.
+        # The last scan that found at least one fiber. Written to the _config.h5 of recordings.
         self.calibration_result = None
 
         # Live image
