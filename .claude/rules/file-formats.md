@@ -29,7 +29,7 @@ All writers and readers are in `engine/files.py`.
 - `ImageDescription` tag of the first page: a short JSON text with exactly these fields.
   - `technique`: how it was recorded, `"fiber_photometry"` (`files.TECHNIQUE`).
   - `fps`: frame rate in Hz.
-  - `acquisition_start`: date and time the recording was started, ISO 8601 with time zone, for example `2026-12-21T14:43:40.123+01:00` (computer clock, taken just before the camera starts).
+  - `acquisition_start`: date and time the recording was started, ISO 8601, local time of the computer, no time zone, for example `2026-12-21T14:43:40.123` (taken just before the camera starts).
 - `Software` tag: `FiberQuest <version>`.
 - No other text from tifffile (`metadata=None`). No timestamps in the pixels.
 - Read the header without loading frames with `files.read_tif_header(path)`.

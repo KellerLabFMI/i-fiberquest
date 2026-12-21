@@ -29,7 +29,7 @@ def test_tif_round_trip(tmp_path):
 
 def test_tif_header_says_how_it_was_recorded(tmp_path):
     path = tmp_path / "movie.tif"
-    writer = files.TifWriter(path, fps=50, acquisition_start="2026-12-21T14:43:40.123+01:00")
+    writer = files.TifWriter(path, fps=50, acquisition_start="2026-12-21T14:43:40.123")
     writer.write(np.zeros((3, 3), dtype=np.uint16))
     writer.write(np.zeros((3, 3), dtype=np.uint16))
     writer.close()
@@ -37,7 +37,7 @@ def test_tif_header_says_how_it_was_recorded(tmp_path):
     header = files.read_tif_header(path)
     assert header["technique"] == "fiber_photometry"
     assert header["fps"] == 50.0
-    assert header["acquisition_start"] == "2026-12-21T14:43:40.123+01:00"
+    assert header["acquisition_start"] == "2026-12-21T14:43:40.123"
     assert header["software"].startswith("FiberQuest")
 
     with tifffile.TiffFile(path) as tif:
@@ -48,13 +48,15 @@ def test_tif_header_says_how_it_was_recorded(tmp_path):
         assert tif.pages[0].dtype == np.uint16
 
 
-def test_tif_start_time_has_a_time_zone(tmp_path):
+def test_tif_start_time_is_local_time_without_a_time_zone(tmp_path):
     path = tmp_path / "movie.tif"
     writer = files.TifWriter(path, fps=50)
     writer.write(np.zeros((3, 3), dtype=np.uint16))
     writer.close()
-    start = datetime.fromisoformat(files.read_tif_header(path)["acquisition_start"])
-    assert start.tzinfo is not None
+    text = files.read_tif_header(path)["acquisition_start"]
+    start = datetime.fromisoformat(text)
+    assert start.tzinfo is None and len(text) == len("2026-12-21T14:43:40.123")
+    assert abs((datetime.now() - start).total_seconds()) < 60
 
 
 def test_tif_is_complete_while_still_open(tmp_path):
@@ -86,7 +88,7 @@ def test_config_h5_holds_everything(tmp_path):
     ]
     path = tmp_path / "S1-T7_config.h5"
     files.write_config_h5(
-        path, "S1-T7", 50, "2026-12-21T14:43:40.123+01:00", camera.list_settings(), camera.model,
+        path, "S1-T7", 50, "2026-12-21T14:43:40.123", camera.list_settings(), camera.model,
         "internal", "cable A", rois,
         sections={
             "galvo_calibration": {"summary": "ok", "x_v": [0.1, float("nan")], "fit": np.eye(2)},
@@ -97,7 +99,7 @@ def test_config_h5_holds_everything(tmp_path):
     )
     values = files.read_h5(path)
     assert values["stack_name"] == "S1-T7" and values["technique"] == "fiber_photometry"
-    assert values["fps"] == 50.0 and values["acquisition_start"].endswith("+01:00")
+    assert values["fps"] == 50.0 and values["acquisition_start"] == "2026-12-21T14:43:40.123"
     assert values["movie_file"] == "S1-T7.tif" and values["aux_file"] == "S1-T7_aux.h5"
     assert values["frames_saved"] == 0 and not values["finished"]
     assert values["trigger_mode"] == "internal" and values["fiber_set"] == "cable A"
@@ -142,7 +144,7 @@ def test_config_h5_accepts_a_settings_dictionary_and_no_rois(tmp_path):
 def test_aux_h5_signals_are_described(tmp_path):
     rois = [Roi("a", 1, 1, 1, number=1), Roi("b", 2, 2, 1, number=2)]
     path = tmp_path / "S1-T7_aux.h5"
-    writer = files.AuxWriter(path, "S1-T7", 50, "2026-12-21T14:43:40.123+01:00", rois)
+    writer = files.AuxWriter(path, "S1-T7", 50, "2026-12-21T14:43:40.123", rois)
     writer.write(100.0, {"camera_frame_number": 1, "camera_time_s": 0.5}, [1.5, 2.0])
     writer.write(100.02, {}, [3.0, float("nan")])
     writer.close()

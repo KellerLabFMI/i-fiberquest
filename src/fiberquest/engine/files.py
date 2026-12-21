@@ -39,9 +39,11 @@ def software_name():
 
 
 def now_text():
-    """Date and time now as ISO 8601 text with the time zone,
-    for example "2026-12-21T14:43:40.123+01:00"."""
-    return datetime.now().astimezone().isoformat(timespec="milliseconds")
+    """Date and time now as ISO 8601 text, for example "2026-12-21T14:43:40.123".
+
+    Local time of this computer, without a time zone (decided 21 December 2026).
+    """
+    return datetime.now().isoformat(timespec="milliseconds")
 
 
 # --- stackID and names -------------------------------------------------------

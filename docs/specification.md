@@ -224,11 +224,11 @@ Why three and not one: the movie opens in Fiji, Python and MATLAB as it is, and 
 - Every frame is written as a complete page as it arrives. A copy of the file taken at any moment is a valid movie, so a recording that is stopped early or a program that dies loses no saved frame. Measured on the development computer: about 0.3 ms per frame of 160 x 400 (6.4 MB/s needed at 50 Hz), the same after 90 000 frames, and about 1.5 ms per full frame of 1200 x 1200 (118 MB/s needed at 41 Hz; whether the rig disk keeps that up for a long recording is not measured yet).
 - The standard `ImageDescription` tag of the first page holds a short JSON text, so a script can tell in milliseconds how a `.tif` was recorded without reading frames:
 
-  `{"technique": "fiber_photometry", "fps": 50.0, "acquisition_start": "2026-12-21T14:43:40.123+01:00"}`
+  `{"technique": "fiber_photometry", "fps": 50.0, "acquisition_start": "2026-12-21T14:43:40.123"}`
 
   - `technique`: how it was recorded.
   - `fps`: frame rate in Hz.
-  - `acquisition_start`: date and time the recording was started, ISO 8601 with the time zone. Computer clock, taken just before the camera starts.
+  - `acquisition_start`: date and time the recording was started, ISO 8601, local time of the computer without a time zone (decided 21 December 2026). Taken just before the camera starts.
   - No stack ID: that is the file name.
 - The standard `Software` tag holds `FiberQuest <version>`.
 - No timestamps in the pixels. Frame times are in the aux file.
