@@ -11,10 +11,10 @@ import sys
 
 from PyQt6 import QtCore, QtWidgets
 
-from labstyle import SIZE, ProblemStrip, StatusDot, apply_style, icon, set_kind
+from labstyle import SIZE, ProblemStrip, StatusDot, apply_style, set_kind
 
 from fiberquest.engine.engine_process import KEY_VARIABLE, EngineLink, RemoteBoard, RemoteLaser, RemoteRecorder
-from fiberquest.gui.parts import add_readout, numbers_label, readout_grid
+from fiberquest.gui.parts import add_readout, icon, numbers_label, readout_grid
 
 POLL_INTERVAL_MS = 500
 

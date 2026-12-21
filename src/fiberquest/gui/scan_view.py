@@ -15,9 +15,10 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from labstyle import COLOR, SIZE, Panel, StatusDot, icon
+from labstyle import COLOR, SIZE, Panel, StatusDot
 
 from fiberquest.gui.parts import (
+    icon,
     color_square_label,
     dashed_pen,
     default_roi_color,
@@ -135,8 +136,10 @@ class ScanView(QtWidgets.QWidget):
         self.x_spin = self.volt_spin()
         self.y_spin = self.volt_spin()
         self.go_button = QtWidgets.QPushButton("Move to target")
+        self.go_button.setIcon(icon("arrows-out-cardinal"))
         self.go_button.setToolTip("Move the mirrors to the X and Y voltages above")
         self.park_button = QtWidgets.QPushButton("Park")
+        self.park_button.setIcon(icon("letter-circle-p"))
         self.park_button.setToolTip("Send the mirrors to the park position")
         self.go_button.clicked.connect(self.go_to)
         self.park_button.clicked.connect(self.park)
@@ -192,6 +195,7 @@ class ScanView(QtWidgets.QWidget):
             "Find fibers."
         )
         self.fibers_park_button = QtWidgets.QPushButton("Park")
+        self.fibers_park_button.setIcon(icon("letter-circle-p"))
         self.fibers_park_button.setToolTip("Send the mirrors to the park position")
         self.fibers_park_button.clicked.connect(self.park)
         self.fiber_rows = QtWidgets.QWidget()

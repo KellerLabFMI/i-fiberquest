@@ -14,9 +14,10 @@ from PyQt6 import QtCore, QtWidgets
 from fiberquest.engine import fiber_sets
 from fiberquest.engine.config import Config
 from fiberquest.engine.traces import Roi, number_rois
-from labstyle import COLOR, SIZE, Panel, StatusDot, icon, set_kind
+from labstyle import COLOR, SIZE, Panel, StatusDot, set_kind
 
 from fiberquest.gui.parts import (
+    icon,
     dashed_pen,
     default_roi_color,
     field,
@@ -149,8 +150,11 @@ class ImageView(QtWidgets.QWidget):
         self.roi_list.current_row_changed.connect(self.on_list_row_changed)
         self.roi_list.color_picked.connect(self.set_roi_color)
         self.add_button = QtWidgets.QPushButton("Add ROI")
+        self.add_button.setIcon(icon("plus"))
         self.rename_button = QtWidgets.QPushButton("Rename")
+        self.rename_button.setIcon(icon("pencil-simple"))
         self.delete_button = QtWidgets.QPushButton("Remove")
+        self.delete_button.setIcon(icon("trash"))
         self.add_button.setToolTip("Add an ROI at the middle of the image")
         self.rename_button.setToolTip("Type a new name for the selected ROI")
         self.delete_button.setToolTip("Take the selected ROI off the image")
@@ -158,15 +162,17 @@ class ImageView(QtWidgets.QWidget):
         # new set from the ROIs on the image, save to the set in use, delete it.
         self.fiber_set_combo = QtWidgets.QComboBox()
         self.fiber_set_combo.activated.connect(self.on_fiber_set_chosen)
-        self.new_set_button = QtWidgets.QPushButton("New set")
+        self.new_set_button = QtWidgets.QPushButton("New")
+        self.new_set_button.setIcon(icon("plus"))
         self.new_set_button.setToolTip("New fiber set from the ROIs on the image")
         self.new_set_button.clicked.connect(self.save_as_new_fiber_set)
-        self.save_button = QtWidgets.QPushButton("Save set")
+        self.save_button = QtWidgets.QPushButton("Save")
         self.save_button.setIcon(icon("floppy-disk"))
         self.save_button.setToolTip("Save the ROIs to this fiber set")
         self.save_button.clicked.connect(self.save_fiber_set)
         # Deleting a saved set cannot be undone: a danger button.
-        self.delete_set_button = QtWidgets.QPushButton("Delete set")
+        self.delete_set_button = QtWidgets.QPushButton("Delete")
+        self.delete_set_button.setIcon(icon("trash", "on_error"))
         set_kind(self.delete_set_button, "danger")
         self.delete_set_button.setToolTip("Delete this fiber set")
         self.delete_set_button.clicked.connect(self.delete_fiber_set)
@@ -174,6 +180,7 @@ class ImageView(QtWidgets.QWidget):
         self.modified_label.setVisible(False)
         # Shown while the ROIs are locked after a fiber scan.
         self.unlock_button = QtWidgets.QPushButton("Unlock the ROIs")
+        self.unlock_button.setIcon(icon("lock-open"))
         self.unlock_button.setToolTip(
             "The ROIs are locked because the fiber scan was made with them. After unlocking, "
             "'Find fibers' has to be run again before a protocol can start."

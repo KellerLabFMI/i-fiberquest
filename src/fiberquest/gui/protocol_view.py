@@ -21,6 +21,7 @@ from labstyle import SIZE, Panel, StatusDot, set_kind
 from fiberquest.gui.parts import (
     add_readout,
     field,
+    icon,
     note_label,
     numbers_label,
     readout_grid,
@@ -88,7 +89,9 @@ class ProtocolView(QtWidgets.QWidget):
         self.table.itemChanged.connect(self.on_edited)
         self.table.itemSelectionChanged.connect(self.show_delete_button)
         self.add_row_button = QtWidgets.QPushButton("Add condition")
+        self.add_row_button.setIcon(icon("plus"))
         self.delete_rows_button = QtWidgets.QPushButton("Remove")
+        self.delete_rows_button.setIcon(icon("trash"))
         self.delete_rows_button.setToolTip("Remove the selected conditions (Delete key)")
         self.add_row_button.clicked.connect(lambda: self.add_row())
         self.delete_rows_button.clicked.connect(self.delete_selected_rows)

@@ -7,12 +7,17 @@ a font or a style sheet; the helpers only ask labstyle for a role.
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from pathlib import Path
+
 from labstyle import COLOR, SIZE, set_kind
+from labstyle import icon as style_icon
 from labstyle.tokens import PLOT_LINES
 
 # Width of the left panel and of the right panel of each view.
 SIDE_PANEL_WIDTH = 310
 COLOR_SQUARE_SIZE = 16
+# Phosphor icons that the lab style does not bring (see icon below).
+OWN_ICON_FOLDER = Path(__file__).parent / "icons"
 # Width of a scroll bar in the lab style (labstyle/style.qss).
 SCROLL_BAR_WIDTH = 10
 
@@ -25,6 +30,22 @@ def side_column():
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(SIZE["gap"])
     return column, layout
+
+
+def icon(name, color_role="text"):
+    """An icon in the color of a role, for a button or a tab.
+
+    The lab style brings a small set of Phosphor icons. The ones FiberQuest
+    needs on top of it are in gui/icons: the same icon set (Phosphor, regular
+    weight), so both look alike. The style folder itself is never changed.
+    """
+    path = OWN_ICON_FOLDER / f"{name}.svg"
+    if not path.exists():
+        return style_icon(name, color_role)
+    svg = path.read_text(encoding="utf-8").replace("currentColor", COLOR[color_role])
+    pixmap = QtGui.QPixmap()
+    pixmap.loadFromData(svg.encode("utf-8"), "SVG")
+    return QtGui.QIcon(pixmap)
 
 
 def scrolling(column):

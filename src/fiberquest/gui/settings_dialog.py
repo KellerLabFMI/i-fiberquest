@@ -11,7 +11,7 @@ The window only collects what was changed. The main window applies it
 
 from PyQt6 import QtWidgets
 
-from labstyle import SIZE, icon, set_kind
+from labstyle import SIZE, set_kind
 
 from fiberquest.engine.daq import list_hardware_settings
 from fiberquest.engine.recipe import (
@@ -20,7 +20,7 @@ from fiberquest.engine.recipe import (
     list_recipe_settings,
     recipe_from_values,
 )
-from fiberquest.gui.parts import field, note_label
+from fiberquest.gui.parts import field, icon, note_label
 from fiberquest.gui.settings_form import SettingsForm
 
 # Width of the list of sections at the left of the window.

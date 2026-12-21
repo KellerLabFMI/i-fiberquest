@@ -12,7 +12,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from labstyle import SIZE
 
-from fiberquest.gui.parts import color_square
+from fiberquest.gui.parts import color_square, icon
 
 NUMBER_COLUMN = 0
 NAME_COLUMN = 1
@@ -87,9 +87,8 @@ class RoiList(QtWidgets.QTableWidget):
                 eye_button.setAutoRaise(True)
                 eye_button.setCheckable(True)
                 eye_button.setChecked(True if visible is None else bool(visible[row]))
-                eye_button.setToolTip("Show or hide the trace of this ROI. It is still measured and saved.")
                 eye_button.toggled.connect(lambda on, row=row: self.on_eye_toggled(row, on))
-                self.show_eye_text(eye_button)
+                self.show_eye_icon(eye_button)
                 self.setCellWidget(row, column, eye_button)
                 self.eye_buttons.append(eye_button)
                 column += 1
@@ -159,10 +158,15 @@ class RoiList(QtWidgets.QTableWidget):
             self.set_row_color(row, chosen.name())
             self.color_picked.emit(row, chosen.name())
 
-    def show_eye_text(self, eye_button):
-        """The button says what a click does."""
-        eye_button.setText("Hide" if eye_button.isChecked() else "Show")
+    def show_eye_icon(self, eye_button):
+        """An open eye while the trace is shown, a crossed eye while it is hidden."""
+        shown = eye_button.isChecked()
+        eye_button.setIcon(icon("eye") if shown else icon("eye-slash", "text_secondary"))
+        eye_button.setToolTip(
+            ("Shown. Click to hide" if shown else "Hidden. Click to show")
+            + " the trace of this ROI. It is still measured and saved."
+        )
 
     def on_eye_toggled(self, row, on):
-        self.show_eye_text(self.eye_buttons[row])
+        self.show_eye_icon(self.eye_buttons[row])
         self.visibility_toggled.emit(row, on)

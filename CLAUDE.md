@@ -45,7 +45,7 @@ Photometrics Prime 95B (PyVCAM, triggered by the NI board), Thorlabs GVS002 galv
 This GUI follows the Keller lab GUI guidelines v1.0.0 (https://github.com/KellerLabFMI/i-gui-guidelines). Spec section 8.14 lists how.
 
 - All looks come from `labstyle` (`set_kind`, `set_state`, `icon`, `Panel`, `StatusDot`, `ProblemStrip`, `COLOR`, `SIZE`). No color codes, `setStyleSheet` or `QFont(` in `src/fiberquest`; `tests/test_gui_style.py` checks this.
-- Use only the icons that ship with `labstyle`. Do not add icon files.
+- Icons are Phosphor, regular weight, through `icon()` of `gui/parts.py`. It finds the icons of `labstyle` and the extra ones in `gui/icons`. A new icon goes into `gui/icons`, never into `labstyle`.
 - Shared helpers for the views (label above a field, readout rows, pens) are in `gui/parts.py`.
 - An error that appears by itself goes to the problem strip (`window.problems.add`). An error that answers a click may be a dialog.
 

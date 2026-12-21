@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from labstyle import SIZE, Panel, ProblemStrip, StatusDot, icon, set_kind
+from labstyle import SIZE, Panel, ProblemStrip, StatusDot, set_kind
 
 from fiberquest.engine import fiber_sets
 from fiberquest.engine import protocol as protocols
@@ -32,6 +32,7 @@ from fiberquest.engine.laser import LASER_NAMES
 from fiberquest.engine.recipe import camera_values, recipe_from_values, recipe_to_values
 from fiberquest.gui.image_view import ImageView
 from fiberquest.gui.parts import (
+    icon,
     add_readout,
     Divider,
     field,
@@ -263,6 +264,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.laser_button.setToolTip("Open or close the laser gate (the line of the DAQ board)")
         self.laser_button.clicked.connect(self.toggle_laser)
         self.park_button = QtWidgets.QPushButton("Park")
+        self.park_button.setIcon(icon("letter-circle-p"))
         self.park_button.setToolTip("Stop any scan and send the mirrors to the park position")
         self.park_button.clicked.connect(self.park_mirrors)
 
@@ -403,6 +405,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # Right of the stack name: copies the stackID number.
         self.copy_stack_id_button = QtWidgets.QPushButton("Copy")
         set_kind(self.copy_stack_id_button, "quiet")
+        self.copy_stack_id_button.setIcon(icon("copy"))
         self.copy_stack_id_button.setToolTip("Copy the stackID number to the clipboard")
         self.copy_stack_id_button.clicked.connect(self.copy_stack_id)
         stack_row = QtWidgets.QHBoxLayout()
@@ -431,10 +434,10 @@ class MainWindow(QtWidgets.QMainWindow):
     def build_mode_area(self):
         """Tabs: Image, Scan, Experiment setup and Traces, each with its own right panel."""
         self.mode_tabs = QtWidgets.QTabWidget()
-        self.mode_tabs.addTab(self.image_view, "Image")
-        self.mode_tabs.addTab(self.scan_view, "Scan")
-        self.mode_tabs.addTab(self.protocol_view, "Experiment setup")
-        self.mode_tabs.addTab(self.trace_view, "Traces")
+        self.mode_tabs.addTab(self.image_view, icon("image"), "Image")
+        self.mode_tabs.addTab(self.scan_view, icon("crosshair"), "Scan")
+        self.mode_tabs.addTab(self.protocol_view, icon("lightning"), "Experiment setup")
+        self.mode_tabs.addTab(self.trace_view, icon("pulse"), "Traces")
         # The "no ROIs" notice in trace mode has a button that leads to image mode.
         self.trace_view.image_mode_requested.connect(
             lambda: self.mode_tabs.setCurrentWidget(self.image_view)
